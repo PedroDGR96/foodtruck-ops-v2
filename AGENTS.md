@@ -1,19 +1,24 @@
-# AGENTS.md — foodtruck-ops (t12-mock-adapters)
+# AGENTS.md — bentolocal-ops (derived from foodtruck-ops)
 
 Run everything through the compose stack mounted at the repo root. The app image
 is built on first `run`; subsequent runs hit the cache and are fast.
 
+Local services (see `compose.yml`):
+- web: `http://localhost:4002` (host `0.0.0.0:4002` → container `3000`)
+- postgres: `127.0.0.1:5435` (container `5432`, TLS with `sslmode=require`)
+- redis: `127.0.0.1:6382` (container `6379`)
+
 ## Run the test suite
 ```bash
 docker compose --profile test run --rm \
-  -e DATABASE_URL=postgresql://app:app@db:5432/foodtruck_ops_test \
+  -e DATABASE_URL=postgresql://app:app@db:5432/bentolocal_ops_test?sslmode=require \
   -e RAILS_ENV=test \
   test bundle exec rspec
 ```
 - The DB lives in the `db` service (`postgres:17`); it's healthy within `~3s` after `up`.
 - The app role needs `CONNECT` on the test DB (granted by `bin/ci`); if a fresh DB is used, run
-  `docker compose run --rm --no-deps -e DATABASE_URL=postgresql://app_owner:app_owner@db:5432/foodtruck_ops_test test bin/db-prepare`
-  then `psql "$DATABASE_URL" -c "GRANT CONNECT ON DATABASE foodtruck_ops_test TO app;"`.
+  `docker compose run --rm --no-deps -e DATABASE_URL=postgresql://app_owner:app_owner@db:5432/bentolocal_ops_test?sslmode=require test bin/db-prepare`
+  then `psql "$DATABASE_URL" -c "GRANT CONNECT ON DATABASE bentolocal_ops_test TO app;"`.
 
 ## Run the full CI gate (lint + security + tests + coverage)
 ```bash
@@ -21,7 +26,7 @@ bin/ci
 ```
 Equivalent to, in order: `rubocop`, `brakeman --no-pager`, `rspec`.
 The pass bar is **rspec 0 failures** AND **SimpleCov `minimum 95` / `minimum_per_file 95`** (overall + per-file).
-`bin/ci` uses `foodtruck_ops_test_t13`; the compose `test` service defaults to `foodtruck_ops_test`.
+`bin/ci` uses `bentolocal_ops_test_t13`; the compose `test` service defaults to `bentolocal_ops_test`.
 
 ## Local checks only
 ```bash
@@ -48,9 +53,8 @@ CREATE POLICY tenant_isolation ON <t>
   `config/initializers/auth_audit.rb`) + Sidekiq `Tenancy` middleware
   (`lib/tenancy/sidekiq_server_middleware.rb`). Background/console callers must wrap in
   `Tenancy.with_business(...)`.
-- If a service returns a hash holding a lazy `ActiveRecord::Relation` (e.g. `DailyReport#shifts`),
-  materialize it (`.to_a`) inside the tenant block — a relation read outside `with_business`
-  triggers the same `uuid: ""` error.
+- If a service returns a hash holding a lazy `ActiveRecord::Relation`, materialize it (`.to_a`)
+  inside the tenant block — a relation read outside `with_business` triggers the same `uuid: ""` error.
 
 ## Test data
 - Use FactoryBot factories in `spec/factories/*`. Many factories define a custom `to_create` that
@@ -60,5 +64,4 @@ CREATE POLICY tenant_isolation ON <t>
 
 ## Style
 - Ruby 3.4, Rails 8.1, RuboCop (default+rails cops). One-line `it { expect { ... }.to ... }` is fine.
-- Do not silence the SimpleCov per-file gate by editing `.simplecov`/`spec_helper.rb`; cover the file.
-```
+- Do not silence the SimpleCov per-file gate by editing `spec/spec_helper.rb`; cover the file.

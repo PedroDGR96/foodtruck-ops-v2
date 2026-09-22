@@ -45,7 +45,7 @@ an `.env` file, or the orchestration layer):
 
 | Variable            | Purpose                                                        |
 |---------------------|----------------------------------------------------------------|
-| `DATABASE_URL`      | `postgresql://app:...@host:5432/foodtruck_ops_production` — application role, **NOBYPASSRLS** |
+| `DATABASE_URL`      | `postgresql://app:...@host:5432/bentolocal_ops_production` — application role, **NOBYPASSRLS** |
 | `REDIS_URL`         | Redis connection used by Sidekiq / caching                     |
 | `RAILS_MASTER_KEY`  | Master key for `config/credentials/production.yml.enc`         |
 
@@ -59,7 +59,7 @@ needs table grants. The dev image includes `bin/db-prepare`, which does both:
 
 ```bash
 docker compose run --rm --no-deps \
-  -e DATABASE_URL='postgresql://app_owner:<PASSWORD>@<db-host>:5432/foodtruck_ops_production' \
+  -e DATABASE_URL='postgresql://app_owner:<PASSWORD>@<db-host>:5432/bentolocal_ops_production' \
   web bin/db-prepare
 ```
 
@@ -76,7 +76,7 @@ container healthcheck and load-balancer probe:
 
 ```yaml
 healthcheck:
-  test: ["CMD", "curl", "-sSf", "http://localhost:3000/up"]
+  test: ["CMD", "curl", "-sSf", "http://localhost:4002/up"]
   interval: 15s
   timeout: 10s
   retries: 3
