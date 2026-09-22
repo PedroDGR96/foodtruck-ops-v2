@@ -6,14 +6,15 @@ module LmStudio
   class MockClient < Base
     attr_reader :last_payload
 
-    def initialize(reply: nil)
+    def initialize(reply: nil, status: 200)
       @reply = reply || default_reply
+      @status = status
       @last_payload = nil
     end
 
     def chat(payload)
       @last_payload = payload
-      LmStudio::Response.new(200, @reply)
+      LmStudio::Response.new(@status, @reply)
     end
 
     private

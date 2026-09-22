@@ -10,6 +10,17 @@ RSpec.describe LmStudio::Registry do
     expect(described_class.adapter_for(:lm_studio)).to be_a(LmStudio::Client)
   end
 
+  it "defaults to the mock provider when LM_STUDIO_MOCK is set" do
+    original = ENV["LM_STUDIO_MOCK"]
+    ENV["LM_STUDIO_MOCK"] = "1"
+    described_class.reset!
+
+    expect(described_class.adapter_for(:lm_studio)).to be_a(LmStudio::MockClient)
+  ensure
+    ENV["LM_STUDIO_MOCK"] = original
+    described_class.reset!
+  end
+
   it "registers and resolves a client by key" do
     mock = LmStudio::MockClient.new
     described_class.register(:test_engine, mock)
