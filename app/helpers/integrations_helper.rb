@@ -20,7 +20,7 @@ module IntegrationsHelper
       [
         { key: "provider", type: :select, options: [ [ "OpenStreetMap (gratuito)", "osm" ], [ "Google Maps", "google" ] ] },
         { key: "api_key", type: :password, placeholder: "Chave da API (se Google Maps)" },
-        { key: "default_origin", type: :text, placeholder: "Endereço base da food truck" }
+        { key: "default_origin", type: :text, placeholder: "Endereço base" }
       ]
     when "fiscal"
       [

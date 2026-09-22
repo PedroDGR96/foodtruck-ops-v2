@@ -14,8 +14,6 @@ module Api
       rescue_from ActiveRecord::RecordNotFound, with: :render_not_found
       rescue_from ActionController::ParameterMissing, with: :render_bad_request
       rescue_from ActiveRecord::RecordInvalid, with: :render_unprocessable
-      rescue_from OrderLifecycle::IllegalTransition, with: :render_unprocessable_message
-      rescue_from CashRegister::ShiftError, with: :render_unprocessable_message
 
       private
 
@@ -64,10 +62,6 @@ module Api
 
       def render_unprocessable(exception)
         render json: { errors: exception.record.errors.full_messages }, status: :unprocessable_entity
-      end
-
-      def render_unprocessable_message(exception)
-        render json: { error: exception.message }, status: :unprocessable_entity
       end
     end
   end

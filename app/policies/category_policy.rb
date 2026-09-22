@@ -1,2 +1,0 @@
-class CategoryPolicy < MenuRecordPolicy
-end

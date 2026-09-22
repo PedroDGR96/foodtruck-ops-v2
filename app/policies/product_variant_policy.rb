@@ -1,2 +1,0 @@
-class ProductVariantPolicy < MenuRecordPolicy
-end
