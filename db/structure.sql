@@ -173,6 +173,25 @@ ALTER TABLE ONLY public.audit_logs FORCE ROW LEVEL SECURITY;
 
 
 --
+-- Name: bento_messages; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.bento_messages (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    business_id uuid NOT NULL,
+    user_id uuid,
+    role character varying NOT NULL,
+    content text NOT NULL,
+    reasoning_content text,
+    model character varying,
+    created_at timestamp(6) without time zone NOT NULL,
+    updated_at timestamp(6) without time zone NOT NULL
+);
+
+ALTER TABLE ONLY public.bento_messages FORCE ROW LEVEL SECURITY;
+
+
+--
 -- Name: businesses; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -258,7 +277,7 @@ CREATE TABLE public.users (
     unlock_token character varying,
     locked_at timestamp(6) without time zone,
     active boolean DEFAULT true NOT NULL,
-    CONSTRAINT users_role_is_valid CHECK (((role)::text = ANY ((ARRAY['owner'::character varying, 'cashier'::character varying, 'kitchen'::character varying])::text[])))
+    CONSTRAINT users_role_is_valid CHECK (((role)::text = ANY (ARRAY[('owner'::character varying)::text, ('cashier'::character varying)::text, ('kitchen'::character varying)::text])))
 );
 
 
@@ -321,6 +340,14 @@ ALTER TABLE ONLY public.ar_internal_metadata
 
 ALTER TABLE ONLY public.audit_logs
     ADD CONSTRAINT audit_logs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: bento_messages bento_messages_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.bento_messages
+    ADD CONSTRAINT bento_messages_pkey PRIMARY KEY (id);
 
 
 --
@@ -413,6 +440,27 @@ CREATE INDEX index_audit_logs_on_business_id_and_created_at ON public.audit_logs
 
 
 --
+-- Name: index_bento_messages_on_business_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_bento_messages_on_business_id ON public.bento_messages USING btree (business_id);
+
+
+--
+-- Name: index_bento_messages_on_business_id_and_created_at; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_bento_messages_on_business_id_and_created_at ON public.bento_messages USING btree (business_id, created_at);
+
+
+--
+-- Name: index_bento_messages_on_user_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_bento_messages_on_user_id ON public.bento_messages USING btree (user_id);
+
+
+--
 -- Name: index_integration_settings_on_business_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -483,6 +531,13 @@ CREATE TRIGGER audit_logs_set_business_id BEFORE INSERT ON public.audit_logs FOR
 
 
 --
+-- Name: bento_messages bento_messages_set_business_id; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER bento_messages_set_business_id BEFORE INSERT ON public.bento_messages FOR EACH ROW EXECUTE FUNCTION public.assign_business_id_from_guc();
+
+
+--
 -- Name: integration_settings integration_settings_set_business_id; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -498,11 +553,27 @@ ALTER TABLE ONLY public.integration_settings
 
 
 --
+-- Name: bento_messages fk_rails_2d7039b2d4; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.bento_messages
+    ADD CONSTRAINT fk_rails_2d7039b2d4 FOREIGN KEY (business_id) REFERENCES public.businesses(id);
+
+
+--
 -- Name: audit_logs fk_rails_5973e49273; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.audit_logs
     ADD CONSTRAINT fk_rails_5973e49273 FOREIGN KEY (business_id) REFERENCES public.businesses(id);
+
+
+--
+-- Name: bento_messages fk_rails_65dffe3906; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.bento_messages
+    ADD CONSTRAINT fk_rails_65dffe3906 FOREIGN KEY (user_id) REFERENCES public.users(id);
 
 
 --
@@ -552,6 +623,12 @@ ALTER TABLE ONLY public.users
 ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: bento_messages; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.bento_messages ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: integration_settings; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -562,6 +639,13 @@ ALTER TABLE public.integration_settings ENABLE ROW LEVEL SECURITY;
 --
 
 CREATE POLICY tenant_isolation ON public.audit_logs USING ((business_id = (current_setting('app.business_id'::text))::uuid)) WITH CHECK ((business_id = (current_setting('app.business_id'::text))::uuid));
+
+
+--
+-- Name: bento_messages tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.bento_messages USING ((business_id = (current_setting('app.business_id'::text))::uuid)) WITH CHECK ((business_id = (current_setting('app.business_id'::text))::uuid));
 
 
 --
@@ -578,6 +662,7 @@ CREATE POLICY tenant_isolation ON public.integration_settings USING ((business_i
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20260922000000'),
 ('20260809020000'),
 ('20260807120001'),
 ('20260804003452'),
