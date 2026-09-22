@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="<%= @theme || "matrix" %>">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>bento:~</title>
+    <%= csrf_meta_tags %>
+    <%= csp_meta_tag %>
+    <%= stylesheet_link_tag "console", "data-turbo-track": "reload" %>
+    <%= javascript_importmap_tags %>
+  </head>
+  <body data-controller="bento-chat">
+    <div id="bar" aria-hidden="true">
+      <span class="t">pedro@bento</span><span>~</span><span>session/3087</span>
+      <span class="st">── bootstrap ok</span>
+    </div>
+
+    <div id="log" data-bento-chat-target="log" aria-live="polite">
+      <%= yield %>
+    </div>
+
+    <form id="line" data-bento-chat-target="form" data-action="submit->bento-chat#send" autocomplete="off">
+      <span class="prompt">$</span>
+      <input id="inp" data-bento-chat-target="input" placeholder="_" autofocus
+             autocapitalize="off" autocorrect="off" autocomplete="off"
+             enterkeyhint="send" spellcheck="false" aria-label="linha de comando">
+    </form>
+  </body>
+</html>
