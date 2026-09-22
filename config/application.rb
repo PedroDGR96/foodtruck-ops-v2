@@ -18,6 +18,8 @@ require "action_cable/engine"
 # you've limited to :test, :development, or :production.
 Bundler.require(*Rails.groups)
 
+require_relative "../app/middleware/tenant_middleware"
+
 module App
   class Application < Rails::Application
     # Initialize configuration defaults for originally generated Rails version.
@@ -29,7 +31,7 @@ module App
     config.autoload_lib(ignore: %w[assets tasks generators])
     config.active_job.queue_adapter = :sidekiq
     config.active_record.schema_format = :sql
-    config.middleware.insert_after Warden::Manager, UniversalSaaS::Middleware::TenantMiddleware
+    config.middleware.insert_after Warden::Manager, TenantMiddleware
 
     # The application is fully Brazilian Portuguese: default locale, all
     # user-facing strings, money (BRL) and date/time formats.

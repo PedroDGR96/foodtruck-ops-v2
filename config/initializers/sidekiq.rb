@@ -1,2 +1,11 @@
-# Sidekiq tenant middleware is now configured via UniversalSaaS::Railtie
-# This file is kept for any FoodTruck-specific Sidekiq configuration
+# Tenancy and its Sidekiq middlewares are autoloaded from app/../lib and app.
+Rails.application.config.to_prepare do
+  Sidekiq.configure_client do |config|
+    config.client_middleware.add Tenancy::SidekiqClientMiddleware
+  end
+
+  Sidekiq.configure_server do |config|
+    config.client_middleware.add Tenancy::SidekiqClientMiddleware
+    config.server_middleware.add Tenancy::SidekiqServerMiddleware
+  end
+end

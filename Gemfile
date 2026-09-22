@@ -6,7 +6,6 @@ gem "puma", ">= 6.0"
 gem "propshaft"
 gem "importmap-rails"
 gem "turbo-rails"
-gem "rswag"
 gem "stimulus-rails"
 gem "tailwindcss-rails"
 gem "jbuilder"
@@ -20,9 +19,9 @@ gem "tzinfo-data", platforms: %i[windows jruby]
 gem "devise", "~> 4.9"
 gem "pundit", "~> 2.4"
 gem "rails-i18n", "~> 8.0"
-gem "universal_saas", path: "../universal_saas"
 
 group :development, :test do
+  gem "rswag", "~> 2.16"
   gem "brakeman", require: false
   gem "bundler-audit", require: false
   gem "rubocop-rails-omakase", require: false
@@ -34,10 +33,6 @@ group :development, :test do
   gem "simplecov", require: false
   gem "bullet"
   gem "rails-controller-testing"
-end
-
-group :development do
-  gem "web-console"
 end
 
 group :development do

@@ -466,7 +466,7 @@ DEPENDENCIES
   rails-i18n (~> 8.0)
   redis (>= 5.0, < 6)
   rspec-rails (~> 7.1)
-  rswag
+  rswag (~> 2.16)
   rubocop-rails-omakase
   selenium-webdriver
   sidekiq (~> 8.0)
