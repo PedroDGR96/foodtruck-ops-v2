@@ -19,7 +19,7 @@ RSpec.describe "Authorization", type: :request do
     it "lets every role reach the home page" do
       [ owner, cashier, kitchen ].each do |user|
         login_as user, scope: :user
-        get "/"
+        get "/home"
 
         expect(response).to have_http_status(:ok)
         logout(:user)

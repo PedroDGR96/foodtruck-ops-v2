@@ -10,7 +10,7 @@ RSpec.describe "Home", type: :request do
   it "renders the dashboard to every staff role" do
     [ :owner, :cashier, :kitchen ].each do |role|
       login_as staff(role), scope: :user
-      get "/"
+      get "/home"
 
       expect(response).to have_http_status(:ok)
       expect(response.body).to include("Bem-vindo")

@@ -2,8 +2,9 @@ require_relative "base"
 
 module LmStudio
   # Adapter selection mirroring the family's AdapterRegistry::Registry: the
-  # real client is the default under :lm_studio; specs register a mock in its
-  # place and reset! to restore it.
+  # real client is the default under :lm_studio; LM_STUDIO_MOCK=1 swaps in the
+  # deterministic mock (for local curl demos and acceptance checks); specs
+  # register a mock in its place and reset! to restore it.
   module Registry
     DEFAULT_KEY = :lm_studio
 
@@ -23,7 +24,11 @@ module LmStudio
       private
 
       def internal
-        @internal ||= { DEFAULT_KEY => LmStudio::Client.new }
+        @internal ||= if ENV["LM_STUDIO_MOCK"] == "1"
+                        { DEFAULT_KEY => LmStudio::MockClient.new }
+        else
+                        { DEFAULT_KEY => LmStudio::Client.new }
+        end
       end
     end
   end

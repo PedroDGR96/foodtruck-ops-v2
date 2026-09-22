@@ -9,7 +9,7 @@ RSpec.describe "App shell", type: :request do
 
   it "renders the back-office navigation for the owner" do
     login_as staff(:owner), scope: :user
-    get "/"
+    get "/home"
 
     expect(response.body).to include("Equipe")
     expect(response.body).to include("Configurações")
@@ -19,7 +19,7 @@ RSpec.describe "App shell", type: :request do
   it "renders the POS/KDS bottom bar for cashiers and kitchen staff" do
     [ :cashier, :kitchen ].each do |role|
       login_as staff(role), scope: :user
-      get "/"
+      get "/home"
 
       expect(response.body).to include("Início")
       expect(response.body).to include(I18n.t("roles.#{role}"))
@@ -30,7 +30,7 @@ RSpec.describe "App shell", type: :request do
 
   it "renders theme, toast and loading hooks in the base layout" do
     login_as staff(:owner), scope: :user
-    get "/"
+    get "/home"
 
     expect(response.body).to include('data-controller="dark-mode"')
     expect(response.body).to include('data-controller="loading shortcuts"')

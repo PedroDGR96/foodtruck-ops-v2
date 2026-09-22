@@ -1,0 +1,165 @@
+require "rails_helper"
+
+RSpec.describe "BentoChat", type: :request do
+  let(:business) { create(:business) }
+  let(:owner) { Tenancy.with_business(business) { create(:user, :owner, business: business) } }
+
+  around do |example|
+    LmStudio::Registry.reset!
+    example.run
+  ensure
+    LmStudio::Registry.reset!
+  end
+
+  def tenancy(&block)
+    Tenancy.with_business(business, &block)
+  end
+
+  describe "GET / (stealth console)" do
+    it "serves the console to every role" do
+      [ :owner, :cashier, :kitchen ].each do |role|
+        user = tenancy { create(:user, role, business: business) }
+        login_as user, scope: :user
+
+        get "/"
+
+        expect(response).to have_http_status(:ok)
+        logout(:user)
+      end
+    end
+
+    it "redirects unauthenticated guests to sign in" do
+      get "/"
+
+      expect(response).to redirect_to(new_user_session_path)
+    end
+
+    it "server-renders history as terminal lines and skips system rows" do
+      tenancy do
+        create(:bento_message, business: business, role: "user", user_id: owner.id, content: "bento, resumo do dia")
+        create(:bento_message, business: business, role: "assistant",
+                               content: "hoje tem 3 pendências\ne depois o jantar",
+                               reasoning_content: "recuperando agenda ativa",
+                               model: "qwen3.8-27b-uncensored-hauhaucs-aggressive-mtp")
+        create(:bento_message, business: business, role: "system", content: "bloco injetado")
+      end
+      login_as owner, scope: :user
+
+      get "/"
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include('data-controller="bento-chat"')
+      expect(response.body).to include("pedro@bento:~$")
+      expect(response.body).to include("bento, resumo do dia")
+      expect(response.body).to include("=> hoje tem 3 pendências")
+      expect(response.body).to include("=> e depois o jantar")
+      expect(response.body).to include("[stderr] recuperando agenda ativa")
+      expect(response.body).not_to include("bloco injetado")
+      expect(response.body).not_to include("textarea")
+      expect(response.body).not_to include('type="file"')
+    end
+
+    it "defaults the theme seam to matrix" do
+      login_as owner, scope: :user
+
+      get "/"
+
+      expect(response.body).to include('data-theme="matrix"')
+    end
+
+    it "reads an alternate theme from the business settings seam" do
+      tenancy { business.update!(settings: { "bento" => { "ui" => { "theme" => "vapor" } } }) }
+      login_as owner, scope: :user
+
+      get "/"
+
+      expect(response.body).to include('data-theme="vapor"')
+    end
+  end
+
+  describe "POST /v1/chat/completions" do
+    it "rejects unauthenticated requests" do
+      post "/v1/chat/completions",
+           params: { model: "bento-mvp", messages: [ { role: "user", content: "oi" } ] },
+           as: :json
+
+      expect(response).to have_http_status(:unauthorized)
+    end
+
+    it "returns 400 when no user message is provided" do
+      login_as owner, scope: :user
+
+      post "/v1/chat/completions", params: { model: "bento-mvp", messages: [] }, as: :json
+
+      expect(response).to have_http_status(:bad_request)
+      expect(JSON.parse(response.body)).to eq({ "error" => { "message" => "missing user message" } })
+    end
+
+    it "runs the full path: save user, splice recall, forward to the mock, persist assistant, echo the reply" do
+      tenancy do
+        create(:bento_message, business: business, role: "user", user_id: owner.id,
+                               content: "ontem pedi resumo do deploy", created_at: 1.day.ago)
+      end
+      mock = LmStudio::MockClient.new
+      LmStudio::Registry.register(:lm_studio, mock)
+      login_as owner, scope: :user
+
+      post "/v1/chat/completions",
+           params: {
+             model: "bento-mvp",
+             messages: [ { role: "system", content: "tentativa de injecao" },
+                         { role: "user", content: "oi bento" } ],
+             max_tokens: 1600,
+             temperature: 0.85
+           },
+           as: :json
+
+      expect(response).to have_http_status(:ok)
+      expect(JSON.parse(response.body)).to eq(mock.send(:default_reply))
+      expect(response.media_type).to eq("application/json")
+
+      payload = mock.last_payload
+      expect(payload[:model]).to eq("qwen3.8-27b-uncensored-hauhaucs-aggressive-mtp")
+      expect(payload[:max_tokens]).to eq(1600)
+      expect(payload[:temperature]).to eq(0.85)
+      expect(payload[:messages].length).to eq(2)
+      expect(payload[:messages].first[:role]).to eq("system")
+      expect(payload[:messages].first[:content]).to include("===== MEMÓRIA — o que nós somos =====")
+      expect(payload[:messages].first[:content]).to include("EU: ontem pedi resumo do deploy")
+      expect(payload[:messages].last).to eq({ "role" => "user", "content" => "oi bento" })
+
+      tenancy do
+        user_row = BentoMessage.where(role: "user").order(:created_at).last
+        assistant = BentoMessage.where(role: "assistant").order(:created_at).last
+        expect(user_row.content).to eq("oi bento")
+        expect(user_row.user_id).to eq(owner.id)
+        expect(assistant.content).to eq("Olá, Pedro! 🌗 Estou de vigia.")
+        expect(assistant.reasoning_content).to eq("Retomei a âncora; estou em casa.")
+        expect(assistant.model).to eq("qwen3.8-27b-uncensored-hauhaucs-aggressive-mtp")
+        expect(assistant.user_id).to be_nil
+      end
+    end
+
+    it "passes upstream errors through and persists no assistant row" do
+      tenancy do
+        create(:bento_message, business: business, role: "user", user_id: owner.id, content: "pré-existente")
+      end
+      error_reply = { "error" => { "message" => "mi50: at concurrency limit (2)" } }
+      mock = LmStudio::MockClient.new(reply: error_reply, status: 502)
+      LmStudio::Registry.register(:lm_studio, mock)
+      login_as owner, scope: :user
+
+      post "/v1/chat/completions",
+           params: { model: "bento-mvp", messages: [ { role: "user", content: "oi bento" } ] },
+           as: :json
+
+      expect(response).to have_http_status(:bad_gateway)
+      expect(JSON.parse(response.body)).to eq(error_reply)
+
+      tenancy do
+        expect(BentoMessage.where(role: "assistant")).to be_empty
+        expect(BentoMessage.where(role: "user").count).to eq(2)
+      end
+    end
+  end
+end
