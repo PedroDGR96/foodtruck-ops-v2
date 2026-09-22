@@ -1,0 +1,13 @@
+<% @messages.each do |message| %>
+  <% case message.role %>
+  <% when "user" %>
+  <div class="ln"><span class="prompt">pedro@bento:~$</span> <span class="user"><%= message.content %></span></div>
+  <% when "assistant" %>
+  <% message.reasoning_content.to_s.each_line.lazy.map(&:strip).reject(&:blank?).each do |line| %>
+    <div class="ln dim">[stderr] <%= line %></div>
+  <% end %>
+  <% message.content.to_s.each_line.lazy.map(&:strip).reject(&:blank?).each do |line| %>
+    <div class="ln out">=> <%= line %></div>
+  <% end %>
+  <% end %>
+<% end %>
