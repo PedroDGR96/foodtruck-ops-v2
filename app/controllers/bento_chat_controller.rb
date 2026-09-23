@@ -84,9 +84,9 @@ class BentoChatController < ApplicationController
     recall = BentoRecall.call
     system_block = if covert_mode?
                      BentoCoderSystem.build(recall: recall)
-                   else
+    else
                      BentoSystemBlock.build(recall: recall)
-                   end
+    end
     system_block += "\n\n#{BentoCoderDirective.content}" if covert_mode?
 
     payload = LmStudio::RequestBuilder.build(
