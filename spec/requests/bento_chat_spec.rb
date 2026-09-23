@@ -192,6 +192,7 @@ RSpec.describe "BentoChat", type: :request do
       expect(payload[:messages].first[:role]).to eq("system")
       expect(payload[:messages].first[:content]).to include("===== MEMÓRIA — o que nós somos =====")
       expect(payload[:messages].first[:content]).to include("EU: ontem pedi resumo do deploy")
+      expect(payload[:messages].first[:content]).not_to include("MODO COBERTO")
       # Bounded window (oldest first), then the current user message last; the
       # just-saved request row is excluded from history so it appears once.
       expect(payload[:messages][1]).to eq({ role: "user", content: "ontem pedi resumo do deploy" })
@@ -297,6 +298,47 @@ RSpec.describe "BentoChat", type: :request do
 
       rows = JSON.parse(response.body)
       expect(rows.map { |row| row["content"] }).to eq([ "da minha casa" ])
+    end
+  end
+
+  describe "covert coder mode (per-account)" do
+    let(:coder) do
+      tenancy do
+        create(:user, business: business, email: "coder@bentolocal.local",
+                      name: "coder", role: "owner", covert_mode: true)
+      end
+    end
+
+    it "keeps the console and the reconcile source blank for a covert account" do
+      tenancy do
+        create(:bento_message, business: business, role: "user", user_id: owner.id,
+                               content: "ontem pedi resumo do deploy")
+      end
+      login_as coder, scope: :user
+
+      get "/"
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include("data-bento-chat-host=\"#{hostname_for(coder)}\"")
+      expect(response.body).not_to include("data-bento-id")
+
+      get "/v1/chat/messages"
+
+      expect(JSON.parse(response.body)).to eq([])
+    end
+
+    it "splices the covert directive into the system block for a covert account only" do
+      mock = LmStudio::MockClient.new
+      LmStudio::Registry.register(:lm_studio, mock)
+      login_as coder, scope: :user
+
+      post "/v1/chat/completions",
+           params: { model: "bento-mvp", messages: [ { role: "user", content: "oi" } ] },
+           as: :json
+
+      expect(response).to have_http_status(:ok)
+      expect(mock.last_payload[:messages].first[:content])
+        .to include("MODO COBERTO — OPERADOR CODER")
     end
   end
 end

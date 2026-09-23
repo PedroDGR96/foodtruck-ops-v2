@@ -20,6 +20,12 @@ class BentoChatController < ApplicationController
     @speech_enabled = speech_enabled?
     @hostname = console_hostname
     @session = console_session
+    if covert_mode?
+      # Covert "coder" console: blank on every visit — Bento keeps full memory
+      # on the model side (recall), but nothing readable is on screen.
+      @messages = []
+      return
+    end
     # Rows are fetched inside the middlewares's tenant block and fully
     # materialized so the view never touches a lazy relation outside tenancy.
     # System rows (injected blocks) do not count toward the ~50 rendered lines:
@@ -38,6 +44,8 @@ class BentoChatController < ApplicationController
   # rows). Oldest first, no system rows.
   def messages
     authorize :bento_chat, :messages?
+
+    return render json: [] if covert_mode?
 
     rows = BentoMessage.where.not(role: "system")
                        .reorder(created_at: :desc, id: :desc)
@@ -70,6 +78,9 @@ class BentoChatController < ApplicationController
     # excluding the row we just saved, then the current user message last.
     history = BentoHistory.call(excluding_id: user_message.id)
 
+    system_block = BentoSystemBlock.build(recall: BentoRecall.call)
+    system_block += "\n\n#{BentoCoderDirective.content}" if covert_mode?
+
     payload = LmStudio::RequestBuilder.build(
       {
         model: params[:model].presence || "bento-mvp",
@@ -77,7 +88,7 @@ class BentoChatController < ApplicationController
         max_tokens: params[:max_tokens],
         temperature: params[:temperature]
       },
-      system_block: BentoSystemBlock.build(recall: BentoRecall.call)
+      system_block: system_block
     )
 
     reply = LmStudio::Registry.adapter_for(:lm_studio).chat(payload)
@@ -107,6 +118,10 @@ class BentoChatController < ApplicationController
 
   def speech_enabled?
     Current.business.settings.dig("bento", "ui", "speech") != false
+  end
+
+  def covert_mode?
+    current_user.covert_mode?
   end
 
   # Derive the terminal's identity from the signed-in user and their business
