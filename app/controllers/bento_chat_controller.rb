@@ -10,17 +10,24 @@ class BentoChatController < ApplicationController
   skip_before_action :verify_authenticity_token, only: :create
 
   HISTORY_RENDER_LIMIT = 50
+  HISTORY_FETCH_LIMIT = 250
 
   def show
     authorize :bento_chat, :show?
 
     @theme = current_theme
-    # Last ~50 rows, queried inside the middlewares's tenant block and fully
+    @hostname = console_hostname
+    @session = console_session
+    # Rows are fetched inside the middlewares's tenant block and fully
     # materialized so the view never touches a lazy relation outside tenancy.
+    # System rows (injected blocks) do not count toward the ~50 rendered lines:
+    # skip them first, then keep the newest 50.
     @messages = BentoMessage.reorder(created_at: :desc, id: :desc)
-                            .limit(HISTORY_RENDER_LIMIT)
+                            .limit(HISTORY_FETCH_LIMIT)
                             .to_a
                             .reverse
+                            .reject { |message| message.role == "system" }
+                            .last(HISTORY_RENDER_LIMIT)
   end
 
   def create
@@ -71,6 +78,20 @@ class BentoChatController < ApplicationController
 
   def current_theme
     Current.business.settings.dig("bento", "ui", "theme").presence || "matrix"
+  end
+
+  # Derive the terminal's identity from the signed-in user and their business
+  # (pedro@bento for the seeded Bento Local), with sensible plain fallbacks.
+  def console_hostname
+    user = current_user.email.to_s.split("@").first.to_s.downcase
+                       .tr("^a-z0-9", "").presence || "user"
+    host = Current.business.name.to_s.split.first.to_s.downcase
+                  .tr("^a-z0-9", "").presence || "bento"
+    "#{user}@#{host}"
+  end
+
+  def console_session
+    "session/#{current_user.id.to_s.last(4)}"
   end
 
   def user_text

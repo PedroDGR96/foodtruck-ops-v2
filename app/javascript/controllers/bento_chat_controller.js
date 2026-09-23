@@ -8,6 +8,7 @@ export default class extends Controller {
   static targets = ["log", "form", "input"]
 
   connect() {
+    this.host = this.formTarget.dataset.host || "user@bento"
     this.scrollBottom()
   }
 
@@ -16,7 +17,7 @@ export default class extends Controller {
     const text = this.inputTarget.value.trim()
     if (!text || this.inputTarget.disabled) return
 
-    this.appendLine("user", "pedro@bento:~$ ", text)
+    this.appendLine("user", `${this.host}:~$ `, text)
     const pending = this.appendLine("dim", "", "[worker] aguardando upstream…")
     this.inputTarget.disabled = true
     this.inputTarget.value = ""

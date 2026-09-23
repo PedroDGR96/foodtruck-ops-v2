@@ -17,6 +17,12 @@ RSpec.describe "BentoChat", type: :request do
     Tenancy.with_business(business, &block)
   end
 
+  def hostname_for(user)
+    local = user.email.to_s.split("@").first.to_s.downcase.tr("^a-z0-9", "")
+    host = business.name.to_s.split.first.to_s.downcase
+    "#{local}@#{host}"
+  end
+
   def at_env(value)
     previous = ENV["TTS_ENABLED"]
     value.nil? ? ENV.delete("TTS_ENABLED") : ENV["TTS_ENABLED"] = value
@@ -59,7 +65,8 @@ RSpec.describe "BentoChat", type: :request do
 
       expect(response).to have_http_status(:ok)
       expect(response.body).to include('data-controller="bento-chat"')
-      expect(response.body).to include("pedro@bento:~$")
+      expect(response.body).to include("#{hostname_for(owner)}:~$")
+      expect(response.body).to include("session/#{owner.id.to_s.last(4)}")
       expect(response.body).to include("bento, resumo do dia")
       expect(response.body).to include("=> hoje tem 3 pendências")
       expect(response.body).to include("=> e depois o jantar")
@@ -67,6 +74,24 @@ RSpec.describe "BentoChat", type: :request do
       expect(response.body).not_to include("bloco injetado")
       expect(response.body).not_to include("textarea")
       expect(response.body).not_to include('type="file"')
+    end
+
+    it "targets ~50 rendered lines and ignores system rows for the cap" do
+      tenancy do
+        60.times do |i|
+          create(:bento_message, business: business, role: "user", user_id: owner.id,
+                                 content: "linha #{i}", created_at: Time.current - (60 - i).minutes)
+        end
+        create(:bento_message, business: business, role: "system", content: "bloco injetado", created_at: Time.current)
+      end
+      login_as owner, scope: :user
+
+      get "/"
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body.scan('class="ln').size).to eq(50)
+      expect(response.body).to include("linha 10")
+      expect(response.body).not_to include("linha 9")
     end
 
     it "defaults the theme seam to matrix" do
