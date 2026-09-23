@@ -16,6 +16,7 @@ class BentoChatController < ApplicationController
     authorize :bento_chat, :show?
 
     @theme = current_theme
+    @speech_enabled = speech_enabled?
     @hostname = console_hostname
     @session = console_session
     # Rows are fetched inside the middlewares's tenant block and fully
@@ -78,6 +79,10 @@ class BentoChatController < ApplicationController
 
   def current_theme
     Current.business.settings.dig("bento", "ui", "theme").presence || "matrix"
+  end
+
+  def speech_enabled?
+    Current.business.settings.dig("bento", "ui", "speech") != false
   end
 
   # Derive the terminal's identity from the signed-in user and their business

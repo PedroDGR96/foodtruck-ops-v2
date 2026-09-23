@@ -110,6 +110,23 @@ RSpec.describe "BentoChat", type: :request do
 
       expect(response.body).to include('data-theme="vapor"')
     end
+
+    it "defaults the phone speech seam to on" do
+      login_as owner, scope: :user
+
+      get "/"
+
+      expect(response.body).to include("data-bento-chat-speech=\"true\"")
+    end
+
+    it "turns the phone speech seam off from the business settings" do
+      tenancy { business.update!(settings: { "bento" => { "ui" => { "speech" => false } } }) }
+      login_as owner, scope: :user
+
+      get "/"
+
+      expect(response.body).to include("data-bento-chat-speech=\"false\"")
+    end
   end
 
   describe "POST /v1/chat/completions" do

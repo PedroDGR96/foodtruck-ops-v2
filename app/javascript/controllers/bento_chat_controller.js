@@ -9,6 +9,7 @@ export default class extends Controller {
 
   connect() {
     this.host = this.formTarget.dataset.host || "user@bento"
+    this.speech = this.formTarget.dataset.speech === "true"
     this.scrollBottom()
   }
 
@@ -44,11 +45,13 @@ export default class extends Controller {
           .map((line) => line.trim())
           .filter(Boolean)
           .forEach((line) => this.appendLine("dim", "", `[stderr] ${line}`))
-        String(message.content || "")
+        const content = String(message.content || "")
+        content
           .split("\n")
           .map((line) => line.trim())
           .filter(Boolean)
           .forEach((line) => this.appendLine("out", "", `=> ${line}`))
+        this.speak(content)
       })
       .catch((error) => {
         this.appendLine("dim", "", "[retrying upstream…]")
@@ -60,6 +63,26 @@ export default class extends Controller {
         this.scrollBottom()
         this.inputTarget.focus()
       })
+  }
+
+  // Phone-local voice: each reply is spoken by the device's own speech engine
+  // (Android/iOS TTS) straight into the phone's Bluetooth headset — no audio
+  // plumbing through the server. Off when the speech seam setting is false.
+  speak(text) {
+    if (!this.speech || !text || typeof window.speechSynthesis === "undefined") return
+    const utterance = new SpeechSynthesisUtterance(text)
+    const voice = this.pickVoice() || null
+    utterance.lang = voice?.lang || "pt-BR"
+    if (voice) utterance.voice = voice
+    window.speechSynthesis.cancel()
+    window.speechSynthesis.speak(utterance)
+  }
+
+  // Prefer a pt-BR voice (voices load async after connect; report as needed).
+  pickVoice() {
+    const voices = window.speechSynthesis.getVoices()
+    const pt = voices.filter((v) => v.lang && v.lang.toLowerCase().startsWith("pt"))
+    return pt.find((v) => v.lang === "pt-BR") || pt[0] || null
   }
 
   appendLine(cls, prompt, text) {
