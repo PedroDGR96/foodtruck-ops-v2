@@ -309,7 +309,7 @@ RSpec.describe "BentoChat", type: :request do
       end
     end
 
-    it "keeps the console and the reconcile source blank for a covert account" do
+    it "keeps the console screen blank for a covert account but flags the mode for the client" do
       tenancy do
         create(:bento_message, business: business, role: "user", user_id: owner.id,
                                content: "ontem pedi resumo do deploy")
@@ -320,11 +320,26 @@ RSpec.describe "BentoChat", type: :request do
 
       expect(response).to have_http_status(:ok)
       expect(response.body).to include("data-bento-chat-host=\"#{hostname_for(coder)}\"")
+      expect(response.body).to include("data-bento-chat-covert=\"true\"")
       expect(response.body).not_to include("data-bento-id")
+    end
+
+    it "keeps the reconcile source open for a covert account so replies can be spoken without rendering" do
+      tenancy do
+        create(:bento_message, business: business, role: "system", content: "bloco injetado")
+        create(:bento_message, business: business, role: "user", user_id: owner.id,
+                               content: "primeira pergunta", created_at: 2.minutes.ago)
+        create(:bento_message, business: business, role: "assistant",
+                               content: "primeira resposta", created_at: 1.minute.ago)
+      end
+      login_as coder, scope: :user
 
       get "/v1/chat/messages"
 
-      expect(JSON.parse(response.body)).to eq([])
+      rows = JSON.parse(response.body)
+      expect(response).to have_http_status(:ok)
+      expect(rows.map { |row| row["role"] }).to eq(%w[user assistant])
+      expect(rows.map { |row| row["content"] }).not_to include("bloco injetado")
     end
 
     it "splices the covert directive into the system block for a covert account only" do

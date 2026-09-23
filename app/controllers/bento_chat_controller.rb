@@ -20,9 +20,12 @@ class BentoChatController < ApplicationController
     @speech_enabled = speech_enabled?
     @hostname = console_hostname
     @session = console_session
+    @covert = covert_mode?
     if covert_mode?
       # Covert "coder" console: blank on every visit — Bento keeps full memory
-      # on the model side (recall), but nothing readable is on screen.
+      # on the model side (recall), but nothing readable is on screen. Audio
+      # still plays: the reconcile feed stays open, the client only renders
+      # nothing.
       @messages = []
       return
     end
@@ -44,8 +47,6 @@ class BentoChatController < ApplicationController
   # rows). Oldest first, no system rows.
   def messages
     authorize :bento_chat, :messages?
-
-    return render json: [] if covert_mode?
 
     rows = BentoMessage.where.not(role: "system")
                        .reorder(created_at: :desc, id: :desc)

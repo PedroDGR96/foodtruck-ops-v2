@@ -13,7 +13,9 @@ export default class extends Controller {
   connect() {
     this.host = this.formTarget.dataset.host || "user@bento"
     this.speech = this.formTarget.dataset.speech === "true"
+    this.covert = this.formTarget.dataset.covert === "true"
     this.rendered = new Set()
+    this.synced = false
     this.logTarget.querySelectorAll(".ln[data-bento-id]")
       .forEach((el) => this.rendered.add(el.dataset.bentoId))
     this.attempts = 0
@@ -37,8 +39,10 @@ export default class extends Controller {
     this.inputTarget.disabled = true
     this.inputTarget.value = ""
     this.attempts = 0
-    this.showPending("[worker] aguardando upstream…")
-    this.scrollBottom()
+    if (!this.covert) {
+      this.showPending("[worker] aguardando upstream…")
+      this.scrollBottom()
+    }
 
     fetch("/v1/chat/completions", {
       method: "POST",
@@ -53,8 +57,10 @@ export default class extends Controller {
       .then(async (response) => {
         if (!response.ok) {
           const payload = await response.json().catch(() => null)
-          this.dropPending()
-          this.appendLine("err", "", `erro: ${payload?.error?.message || payload?.error || `HTTP ${response.status}`}`)
+          if (!this.covert) {
+            this.dropPending()
+            this.appendLine("err", "", `erro: ${payload?.error?.message || payload?.error || `HTTP ${response.status}`}`)
+          }
           this.inputTarget.focus()
           return
         }
@@ -63,7 +69,7 @@ export default class extends Controller {
       .catch(() => {
         // Network died under us (screen lock / background). The server keeps
         // running; repair from the server instead of failing hard.
-        this.showPending("[worker] reconectando…")
+        if (!this.covert) this.showPending("[worker] reconectando…")
         this.scheduleReconcile(400)
       })
       .finally(() => {
@@ -80,6 +86,38 @@ export default class extends Controller {
       if (!response.ok) return false
       const rows = await response.json()
 
+      const last = rows[rows.length - 1]
+      const orphan = Boolean(last && last.role === "user")
+
+      if (this.covert) {
+        // Blank screen, audible replies: the first pass just seeds the id
+        // registry (nothing spoken — a full reload must not re-say the last
+        // reply); later passes speak assistant rows that are genuinely new.
+        if (!this.synced) {
+          this.synced = true
+          rows.forEach((row) => this.rendered.add(row.id))
+          if (orphan) {
+            this.attempts += 1
+            if (this.attempts < 6) this.scheduleReconcile(8000)
+          }
+          return true
+        }
+        let newAssistant = null
+        rows.forEach((row) => {
+          if (this.rendered.has(row.id)) return
+          this.rendered.add(row.id)
+          if (row.role === "assistant") newAssistant = row
+        })
+        if (orphan && this.attempts < 6) {
+          this.attempts += 1
+          this.scheduleReconcile(8000)
+        } else {
+          this.attempts = 0
+        }
+        if (newAssistant && this.speech) this.speak(newAssistant.content)
+        return true
+      }
+
       let changed = false
       let lastNewAssistant = null
       rows.forEach((row) => {
@@ -90,8 +128,6 @@ export default class extends Controller {
         if (row.role === "assistant") lastNewAssistant = row
       })
 
-      const last = rows[rows.length - 1]
-      const orphan = Boolean(last && last.role === "user")
       if (orphan) {
         if (this.attempts === 0) this.showPending("[worker] aguardando upstream…")
         else this.showPending("[worker] reconectando…")

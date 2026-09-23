@@ -278,7 +278,7 @@ CREATE TABLE public.users (
     locked_at timestamp(6) without time zone,
     active boolean DEFAULT true NOT NULL,
     covert_mode boolean DEFAULT false NOT NULL,
-    CONSTRAINT users_role_is_valid CHECK (((role)::text = ANY ((ARRAY['owner'::character varying, 'cashier'::character varying, 'kitchen'::character varying])::text[])))
+    CONSTRAINT users_role_is_valid CHECK (((role)::text = ANY (ARRAY[('owner'::character varying)::text, ('cashier'::character varying)::text, ('kitchen'::character varying)::text])))
 );
 
 
