@@ -1,6 +1,6 @@
-# Port of the retired daemon's `_detect_lang`: picks the espeak-ng module
+# Port of the retired Python daemon's `_detect_lang`: picks the espeak-ng module
 # language for a reply by counting Portuguese/English function words and
-# accented characters. Mirrors bento-road-3087.py line-for-line in behavior.
+# accented characters. Mirrors the daemon's detector line-for-line in behavior.
 module BentoTts
   PT_WORDS = %w[
     de da do das dos que não nao uma um para pra com você voce é e em sim
