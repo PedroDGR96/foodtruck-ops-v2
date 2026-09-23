@@ -23,12 +23,31 @@ export default class extends Controller {
       if (document.visibilityState === "visible") this.reconcile()
     }
     document.addEventListener("visibilitychange", this.visibilityHandler)
+    // Desktop browsers gate speechSynthesis behind a user gesture; the reply
+    // speaks from an async poll, so prime the engine inside the first input
+    // interaction (phone runs are unaffected).
+    this.unlockHandler = () => this.unlock()
+    this.inputTarget.addEventListener("pointerdown", this.unlockHandler, { once: true })
+    this.inputTarget.addEventListener("keydown", this.unlockHandler, { once: true })
     this.scrollBottom()
   }
 
   disconnect() {
     document.removeEventListener("visibilitychange", this.visibilityHandler)
+    this.inputTarget.removeEventListener("pointerdown", this.unlockHandler)
+    this.inputTarget.removeEventListener("keydown", this.unlockHandler)
     clearTimeout(this.timeout)
+  }
+
+  unlock() {
+    if (!this.speech || typeof window.speechSynthesis === "undefined") return
+    try {
+      const utterance = new SpeechSynthesisUtterance("")
+      window.speechSynthesis.speak(utterance)
+      window.speechSynthesis.cancel()
+    } catch (_) {
+      /* the engine stays quiet; speak() will still try on reply */
+    }
   }
 
   send(event) {
@@ -181,6 +200,7 @@ export default class extends Controller {
     const voice = this.pickVoice() || null
     utterance.lang = voice?.lang || "pt-BR"
     if (voice) utterance.voice = voice
+    window.speechSynthesis.resume()
     window.speechSynthesis.cancel()
     window.speechSynthesis.speak(utterance)
   }
