@@ -4,7 +4,7 @@ require "tmpdir"
 RSpec.describe DiaryImport do
   let(:business) { create(:business) }
 
-  it "imports markdown files as system rows and is idempotent" do
+  it "imports markdown files as assistant rows and is idempotent" do
     Dir.mktmpdir do |dir|
       File.write(File.join(dir, "a.md"), "memória do dia A")
       File.write(File.join(dir, "b.md"), "memória do dia B")
@@ -13,8 +13,8 @@ RSpec.describe DiaryImport do
       expect(DiaryImport.call(business, dir)).to eq({ imported: 0, skipped: 2 })
 
       Tenancy.with_business(business) do
-        expect(BentoMessage.where(business: business, role: "system").count).to eq(2)
-        expect(BentoMessage.where(business: business, role: "system").pluck(:content))
+        expect(BentoMessage.where(business: business, role: "assistant").count).to eq(2)
+        expect(BentoMessage.where(business: business, role: "assistant").pluck(:content))
           .to match_array([ "memória do dia A", "memória do dia B" ])
       end
     end
