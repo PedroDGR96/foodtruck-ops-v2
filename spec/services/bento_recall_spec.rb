@@ -45,6 +45,19 @@ RSpec.describe BentoRecall do
     expect(digest.length).to eq(600)
   end
 
+  it "caps by characters so a multi-byte-heavy digest stays JSON-encodable" do
+    Tenancy.with_business(business) do
+      make_message("user", "β" * 300, Time.current)
+      make_message("user", ("ã" * 200) + ("🔥" * 50), Time.current - 1.minute)
+    end
+
+    digest = Tenancy.with_business(business) { BentoRecall.call(cap: 500) }
+
+    expect(digest.length).to be <= 500
+    expect(digest.valid_encoding?).to be(true)
+    expect { JSON.generate(digest) }.not_to raise_error
+  end
+
   it "ignores messages older than the window" do
     Tenancy.with_business(business) do
       make_message("user", "mensagem velha", 40.days.ago)

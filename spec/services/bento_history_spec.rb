@@ -50,6 +50,18 @@ RSpec.describe BentoHistory do
     expect(history.map { |entry| entry[:content] }).to eq([ "conteúdo real" ])
   end
 
+  it "excludes a given message id from the window" do
+    now = Time.current
+    excluded = Tenancy.with_business(business) do
+      make_message("user", "antecessora", now - 1.minute)
+      make_message("user", "sobre a mesa", now)
+    end
+
+    history = Tenancy.with_business(business) { BentoHistory.call(excluding_id: excluded.id) }
+
+    expect(history.map { |entry| entry[:content] }).to eq([ "antecessora" ])
+  end
+
   it "raises outside a tenant block" do
     expect { BentoHistory.call }.to raise_error(Tenancy::TenantNotSetError)
   end

@@ -1,6 +1,8 @@
 require "rails_helper"
 
 RSpec.describe "BentoChat", type: :request do
+  include ActiveJob::TestHelper
+
   let(:business) { create(:business) }
   let(:owner) { Tenancy.with_business(business) { create(:user, :owner, business: business) } }
 
@@ -13,6 +15,14 @@ RSpec.describe "BentoChat", type: :request do
 
   def tenancy(&block)
     Tenancy.with_business(business, &block)
+  end
+
+  def at_env(value)
+    previous = ENV["TTS_ENABLED"]
+    value.nil? ? ENV.delete("TTS_ENABLED") : ENV["TTS_ENABLED"] = value
+    yield
+  ensure
+    previous.nil? ? ENV.delete("TTS_ENABLED") : ENV["TTS_ENABLED"] = previous
   end
 
   describe "GET / (stealth console)" do
@@ -95,13 +105,27 @@ RSpec.describe "BentoChat", type: :request do
       expect(JSON.parse(response.body)).to eq({ "error" => { "message" => "missing user message" } })
     end
 
-    it "runs the full path: save user, splice recall, forward to the mock, persist assistant, echo the reply" do
+    it "rejects non-JSON (form-encoded) bodies with 415 and persists nothing" do
+      login_as owner, scope: :user
+      expect(tenancy { BentoMessage.count }).to eq(0)
+
+      post "/v1/chat/completions",
+           params: { model: "bento-mvp", messages: [ { role: "user", content: "oi" } ] }
+
+      expect(response).to have_http_status(:unsupported_media_type)
+      expect(JSON.parse(response.body))
+        .to eq({ "error" => { "message" => "content-type must be application/json" } })
+      expect(tenancy { BentoMessage.count }).to eq(0)
+    end
+
+    it "runs the full path: save user, splice history + recall, forward to the mock, persist assistant, echo the reply" do
       tenancy do
         create(:bento_message, business: business, role: "user", user_id: owner.id,
                                content: "ontem pedi resumo do deploy", created_at: 1.day.ago)
       end
       mock = LmStudio::MockClient.new
       LmStudio::Registry.register(:lm_studio, mock)
+      clear_enqueued_jobs
       login_as owner, scope: :user
 
       post "/v1/chat/completions",
@@ -122,11 +146,18 @@ RSpec.describe "BentoChat", type: :request do
       expect(payload[:model]).to eq("qwen3.8-27b-uncensored-hauhaucs-aggressive-mtp")
       expect(payload[:max_tokens]).to eq(1600)
       expect(payload[:temperature]).to eq(0.85)
-      expect(payload[:messages].length).to eq(2)
+      expect(payload[:messages].length).to eq(3)
       expect(payload[:messages].first[:role]).to eq("system")
       expect(payload[:messages].first[:content]).to include("===== MEMÓRIA — o que nós somos =====")
       expect(payload[:messages].first[:content]).to include("EU: ontem pedi resumo do deploy")
+      # Bounded window (oldest first), then the current user message last; the
+      # just-saved request row is excluded from history so it appears once.
+      expect(payload[:messages][1]).to eq({ role: "user", content: "ontem pedi resumo do deploy" })
       expect(payload[:messages].last).to eq({ "role" => "user", "content" => "oi bento" })
+      contents = payload[:messages][1..].map { |message| message["content"] || message[:content] }
+      expect(contents.count("oi bento")).to eq(1)
+      # TTS_ENABLED is unset here, so no speech job may be enqueued.
+      assert_no_enqueued_jobs only: SpeakJob
 
       tenancy do
         user_row = BentoMessage.where(role: "user").order(:created_at).last
@@ -138,6 +169,23 @@ RSpec.describe "BentoChat", type: :request do
         expect(assistant.model).to eq("qwen3.8-27b-uncensored-hauhaucs-aggressive-mtp")
         expect(assistant.user_id).to be_nil
       end
+    end
+
+    it "enqueues a SpeakJob after a successful reply only when TTS_ENABLED is set" do
+      mock = LmStudio::MockClient.new
+      LmStudio::Registry.register(:lm_studio, mock)
+      login_as owner, scope: :user
+
+      at_env("1") do
+        clear_enqueued_jobs
+        post "/v1/chat/completions",
+             params: { model: "bento-mvp", messages: [ { role: "user", content: "oi bento" } ] },
+             as: :json
+      end
+
+      expect(response).to have_http_status(:ok)
+      assert_enqueued_jobs 1, only: SpeakJob
+      expect(enqueued_jobs.first[:args]).to eq([ "Olá, Pedro! 🌗 Estou de vigia." ])
     end
 
     it "passes upstream errors through and persists no assistant row" do
