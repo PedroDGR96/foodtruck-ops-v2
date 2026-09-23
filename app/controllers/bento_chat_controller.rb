@@ -1,9 +1,12 @@
 class BentoChatController < ApplicationController
   layout "console"
 
-  # The daemon's phone client posts JSON with no CSRF token; this single
-  # endpoint matches that API surface. Auth is still enforced via
-  # authenticate_user! (session cookie).
+  # The daemon's phone client posts JSON with no CSRF token; this single route
+  # matches that API surface. Auth is still enforced via authenticate_user!
+  # (session cookie), and create() additionally rejects any non-JSON body with
+  # 415, so a form-encoded cross-site POST can never reach the engine. A token
+  # check keyed off the console layout's csrf_meta_tags would be the stricter
+  # alternative; the 415 gate is kept so curl/daemon clients stay uncomplicated.
   skip_before_action :verify_authenticity_token, only: :create
 
   HISTORY_RENDER_LIMIT = 50
@@ -23,16 +26,22 @@ class BentoChatController < ApplicationController
   def create
     authorize :bento_chat, :create?
 
+    return render_unsupported_media_type unless json_request?
+
     text = user_text
     return render(json: { "error" => { "message" => "missing user message" } }, status: :bad_request) if text.blank?
 
     # Persist the user message first so recall stays durable if the engine dies.
-    BentoMessage.create!(business: Current.business, user: current_user, role: "user", content: text)
+    user_message = BentoMessage.create!(business: Current.business, user: current_user, role: "user", content: text)
+
+    # Bounded window: the last 20 verbatim user/assistant rows (oldest first),
+    # excluding the row we just saved, then the current user message last.
+    history = BentoHistory.call(excluding_id: user_message.id)
 
     payload = LmStudio::RequestBuilder.build(
       {
         model: params[:model].presence || "bento-mvp",
-        messages: [ { "role" => "user", "content" => text } ],
+        messages: history + [ { "role" => "user", "content" => text } ],
         max_tokens: params[:max_tokens],
         temperature: params[:temperature]
       },
@@ -41,12 +50,24 @@ class BentoChatController < ApplicationController
 
     reply = LmStudio::Registry.adapter_for(:lm_studio).chat(payload)
 
-    persist_assistant(reply) if reply.success?
+    if reply.success?
+      assistant = persist_assistant(reply)
+      SpeakJob.perform_later(assistant.content) if assistant && ENV["TTS_ENABLED"].present?
+    end
 
     render_upstream(reply)
   end
 
   private
+
+  def json_request?
+    request.media_type == "application/json"
+  end
+
+  def render_unsupported_media_type
+    render json: { "error" => { "message" => "content-type must be application/json" } },
+           status: :unsupported_media_type
+  end
 
   def current_theme
     Current.business.settings.dig("bento", "ui", "theme").presence || "matrix"

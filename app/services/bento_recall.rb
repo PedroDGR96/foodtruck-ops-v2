@@ -21,7 +21,9 @@ class BentoRecall
       "### #{date.strftime("%d/%m/%Y")}\n#{body}"
     end
 
-    sections.join("\n\n")[0, @cap]
+    # Cap by characters, never bytes: a byte-sliced join could split a UTF-8
+    # char and make the digest un-JSON-encodable down the line.
+    sections.join("\n\n").truncate(@cap, omission: "")
   end
 
   private

@@ -2,9 +2,11 @@ class BentoHistory
   DEFAULT_LIMIT = 20
   CONTENT_LIMIT = 800
 
-  def self.call(limit: DEFAULT_LIMIT, content_limit: CONTENT_LIMIT)
-    rows = BentoMessage.where(role: %w[user assistant])
-                       .order(created_at: :desc, id: :desc)
+  def self.call(limit: DEFAULT_LIMIT, content_limit: CONTENT_LIMIT, excluding_id: nil)
+    scope = BentoMessage.where(role: %w[user assistant])
+    scope = scope.where.not(id: excluding_id) if excluding_id
+
+    rows = scope.order(created_at: :desc, id: :desc)
                        .limit(limit)
                        .to_a
                        .reverse
