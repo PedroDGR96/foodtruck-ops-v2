@@ -36,17 +36,19 @@ export default class extends Controller {
     document.removeEventListener("visibilitychange", this.visibilityHandler)
     this.inputTarget.removeEventListener("pointerdown", this.unlockHandler)
     this.inputTarget.removeEventListener("keydown", this.unlockHandler)
+    if (this.audioCtx) this.audioCtx.close()
     clearTimeout(this.timeout)
   }
 
   unlock() {
-    if (!this.speech || typeof window.speechSynthesis === "undefined") return
+    if (!this.speech) return
+    const Ctx = window.AudioContext || window.webkitAudioContext
+    if (!Ctx) return
     try {
-      const utterance = new SpeechSynthesisUtterance("")
-      window.speechSynthesis.speak(utterance)
-      window.speechSynthesis.cancel()
+      if (!this.audioCtx) this.audioCtx = new Ctx()
+      if (this.audioCtx.state === "suspended") this.audioCtx.resume()
     } catch (_) {
-      /* the engine stays quiet; speak() will still try on reply */
+      /* keep the console working even if audio is impossible */
     }
   }
 
@@ -191,25 +193,31 @@ export default class extends Controller {
     }
   }
 
-  // Phone-local voice: each reply is spoken by the device's own speech engine
-  // (Android/iOS TTS) straight into the phone's Bluetooth headset — no audio
-  // plumbing through the server. Off when the speech seam setting is false.
-  speak(text) {
-    if (!this.speech || !text || typeof window.speechSynthesis === "undefined") return
-    const utterance = new SpeechSynthesisUtterance(text)
-    const voice = this.pickVoice() || null
-    utterance.lang = voice?.lang || "pt-BR"
-    if (voice) utterance.voice = voice
-    window.speechSynthesis.resume()
-    window.speechSynthesis.cancel()
-    window.speechSynthesis.speak(utterance)
-  }
-
-  // Prefer a pt-BR voice (voices load async after connect; report as needed).
-  pickVoice() {
-    const voices = window.speechSynthesis.getVoices()
-    const pt = voices.filter((v) => v.lang && v.lang.toLowerCase().startsWith("pt"))
-    return pt.find((v) => v.lang === "pt-BR") || pt[0] || null
+  // Reply audio, server-synthesized and played through the AudioContext the
+  // first input gesture unlocked. Works on any surface and browser — desktop
+  // Chromium lists zero speech voices, and Android blocks async synthesis —
+  // the WAV path depends on neither. Stops any in-flight line so only the
+  // newest reply is heard.
+  async speak(text) {
+    if (!this.speech || !text || !this.audioCtx) return
+    if (this.bufferSource) {
+      try { this.bufferSource.stop() } catch (_) { /* already stopped */ }
+      this.bufferSource = null
+    }
+    try {
+      const response = await fetch(`/v1/chat/speech?text=${encodeURIComponent(text)}`)
+      if (!response.ok) return
+      const buffer = await response.arrayBuffer()
+      if (this.audioCtx.state === "suspended") await this.audioCtx.resume()
+      const audio = await this.audioCtx.decodeAudioData(buffer)
+      const source = this.audioCtx.createBufferSource()
+      source.buffer = audio
+      source.connect(this.audioCtx.destination)
+      this.bufferSource = source
+      source.start()
+    } catch (_) {
+      /* unavailable (no gesture yet, synth down): the line stays visual-only */
+    }
   }
 
   showPending(text) {

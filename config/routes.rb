@@ -17,6 +17,7 @@ Rails.application.routes.draw do
 
   post "/v1/chat/completions", to: "bento_chat#create"
   get "/v1/chat/messages", to: "bento_chat#messages"
+  get "/v1/chat/speech", to: "bento_chat#speech"
 
   # Reveal health status on /up that returns 200 if the app boots with no exceptions, otherwise 500.
   # Can be used by load balancers and uptime monitors to verify that the app is live.

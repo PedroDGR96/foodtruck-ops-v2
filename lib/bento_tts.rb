@@ -34,4 +34,24 @@ module BentoTts
     en = words.count { |word| EN_WORDS.include?(word) }
     (pt > en || accents >= 2) ? "pt-BR" : "en-US"
   end
+
+  # Synthesize text to a WAV byte string via the container's espeak-ng using
+  # the same pt-BR/female3 voice the retired daemon used for host speakers.
+  # Dispatches to whatever ESPEAK_BIN points at (defaults to the system
+  # espeak-ng) so specs can stub a trivial renderer and a missing binary
+  # degrades to nil instead of raising.
+  def synthesize(text, speed: 160)
+    lang = detect_lang(text.to_s)
+    output = IO.popen(
+      [ espeak_bin, "-m", "-v", "#{lang}+f3", "-s", speed.to_s, "--stdout", text.to_s ],
+      "rb", err: File::NULL
+    ) { |io| io.read }
+    output.nil? || output.empty? ? nil : output
+  rescue Errno::ENOENT
+    nil
+  end
+
+  def espeak_bin
+    ENV.fetch("ESPEAK_BIN", "espeak-ng")
+  end
 end

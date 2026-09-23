@@ -301,6 +301,42 @@ RSpec.describe "BentoChat", type: :request do
     end
   end
 
+  describe "GET /v1/chat/speech (server-side reply audio)" do
+    it "redirects unauthenticated guests to sign in" do
+      get "/v1/chat/speech", params: { text: "oi bento" }
+
+      expect(response).to redirect_to(new_user_session_path)
+    end
+
+    it "returns the synthesized WAV for the requested text" do
+      allow(BentoTts).to receive(:synthesize).with("oi bento").and_return("RIFFfakewave")
+      login_as owner, scope: :user
+
+      get "/v1/chat/speech", params: { text: "oi bento" }
+
+      expect(response).to have_http_status(:ok)
+      expect(response.media_type).to eq("audio/wav")
+      expect(response.body).to eq("RIFFfakewave")
+    end
+
+    it "answers 204 for blank text" do
+      login_as owner, scope: :user
+
+      get "/v1/chat/speech", params: { text: "   " }
+
+      expect(response).to have_http_status(:no_content)
+    end
+
+    it "answers 503 when the renderer produced nothing" do
+      allow(BentoTts).to receive(:synthesize).and_return(nil)
+      login_as owner, scope: :user
+
+      get "/v1/chat/speech", params: { text: "oi bento" }
+
+      expect(response).to have_http_status(:service_unavailable)
+    end
+  end
+
   describe "covert coder mode (per-account)" do
     let(:coder) do
       tenancy do

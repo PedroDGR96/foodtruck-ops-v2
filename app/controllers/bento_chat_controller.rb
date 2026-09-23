@@ -109,6 +109,21 @@ class BentoChatController < ApplicationController
     render_upstream(reply)
   end
 
+  # Server-side audio for a reply: the console plays the returned WAV in a
+  # gesture-unlocked AudioContext, so sound works on every surface regardless
+  # of the browser's installed TTS voices (several Linux builds expose none).
+  def speech
+    authorize :bento_chat, :speech?
+
+    text = params[:text].to_s[0, 2000].strip
+    return head(:no_content) if text.blank?
+
+    wav = BentoTts.synthesize(text)
+    return head(:service_unavailable) if wav.nil?
+
+    send_data wav, type: "audio/wav", disposition: "inline"
+  end
+
   private
 
   def json_request?

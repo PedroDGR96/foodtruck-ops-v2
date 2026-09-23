@@ -16,6 +16,8 @@ RUN bundle install
 
 FROM base AS development
 COPY . .
+RUN apt-get update -qq && apt-get install --no-install-recommends -y espeak-ng && \
+    rm -rf /var/lib/apt/lists/*
 RUN chmod +x bin/*
 EXPOSE 3000
 CMD ["bin/rails", "server", "-b", "0.0.0.0"]

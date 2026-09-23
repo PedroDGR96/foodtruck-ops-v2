@@ -10,4 +10,8 @@ class BentoChatPolicy < ApplicationPolicy
   def messages?
     true
   end
+
+  def speech?
+    true
+  end
 end
