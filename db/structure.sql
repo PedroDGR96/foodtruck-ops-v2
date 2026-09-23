@@ -277,7 +277,8 @@ CREATE TABLE public.users (
     unlock_token character varying,
     locked_at timestamp(6) without time zone,
     active boolean DEFAULT true NOT NULL,
-    CONSTRAINT users_role_is_valid CHECK (((role)::text = ANY (ARRAY[('owner'::character varying)::text, ('cashier'::character varying)::text, ('kitchen'::character varying)::text])))
+    covert_mode boolean DEFAULT false NOT NULL,
+    CONSTRAINT users_role_is_valid CHECK (((role)::text = ANY ((ARRAY['owner'::character varying, 'cashier'::character varying, 'kitchen'::character varying])::text[])))
 );
 
 
@@ -662,6 +663,7 @@ CREATE POLICY tenant_isolation ON public.integration_settings USING ((business_i
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20260923000000'),
 ('20260922000000'),
 ('20260809020000'),
 ('20260807120001'),
