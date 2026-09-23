@@ -252,4 +252,51 @@ RSpec.describe "BentoChat", type: :request do
       end
     end
   end
+
+  describe "GET /v1/chat/messages (reconcile source)" do
+    it "redirects unauthenticated guests to sign in" do
+      get "/v1/chat/messages"
+
+      expect(response).to redirect_to(new_user_session_path)
+    end
+
+    it "returns the window oldest-first with ids, including reasoning, excluding system rows" do
+      tenancy do
+        create(:bento_message, business: business, role: "system", content: "bloco injetado")
+        create(:bento_message, business: business, role: "user", user_id: owner.id,
+                               content: "primeira pergunta", created_at: 2.minutes.ago)
+        create(:bento_message, business: business, role: "assistant",
+                               content: "primeira resposta", reasoning_content: "pensando…",
+                               created_at: 1.minute.ago)
+        create(:bento_message, business: business, role: "user", user_id: owner.id,
+                               content: "segunda pergunta")
+      end
+      login_as owner, scope: :user
+
+      get "/v1/chat/messages"
+
+      expect(response).to have_http_status(:ok)
+      rows = JSON.parse(response.body)
+      expect(rows.map { |row| row["role"] }).to eq(%w[user assistant user])
+      expect(rows.map { |row| row["content"] })
+        .to eq([ "primeira pergunta", "primeira resposta", "segunda pergunta" ])
+      expect(rows[1]["reasoning_content"]).to eq("pensando…")
+      expect(rows.map { |row| row["id"] }).to all(match(/\A[0-9a-f-]{36}\z/))
+      expect(rows.map { |row| row["content"] }).not_to include("bloco injetado")
+    end
+
+    it "does not leak other businesses' messages" do
+      other = Tenancy.with_business(business) { create(:business) }
+      tenancy do
+        create(:bento_message, business: business, role: "user", user_id: owner.id, content: "da minha casa")
+        create(:bento_message, business: other, role: "user", user_id: nil, content: "de outra casa")
+      end
+      login_as owner, scope: :user
+
+      get "/v1/chat/messages"
+
+      rows = JSON.parse(response.body)
+      expect(rows.map { |row| row["content"] }).to eq([ "da minha casa" ])
+    end
+  end
 end

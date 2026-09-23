@@ -6,4 +6,8 @@ class BentoChatPolicy < ApplicationPolicy
   def create?
     true
   end
+
+  def messages?
+    true
+  end
 end

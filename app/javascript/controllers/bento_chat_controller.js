@@ -1,16 +1,32 @@
 import { Controller } from "@hotwired/stimulus"
 
-// Ports the daemon's terminal-style send(): appends the prompt echo, a dim
-// pending line, then renders the reply as `=>` lines with `[stderr]` thinking
-// lines. The server keeps the bounded window — this only posts the pasted
-// message and renders what comes back. No sessionStorage replay.
+// Ports the daemon's terminal-style send() and survives phone suspension:
+// mobile browsers kill in-flight fetches on screen lock, but the server keeps
+// generating and persists everything. So the console never trusts the POST
+// response to render — it reconciles from GET /v1/chat/messages by message id,
+// on reply, on network failure, on returning to the tab, and on a retry poll
+// while the server still holds an unanswered user row. No duplicate rows, no
+// lost replies, no sessionStorage replay.
 export default class extends Controller {
   static targets = ["log", "form", "input"]
 
   connect() {
     this.host = this.formTarget.dataset.host || "user@bento"
     this.speech = this.formTarget.dataset.speech === "true"
+    this.rendered = new Set()
+    this.logTarget.querySelectorAll(".ln[data-bento-id]")
+      .forEach((el) => this.rendered.add(el.dataset.bentoId))
+    this.attempts = 0
+    this.visibilityHandler = () => {
+      if (document.visibilityState === "visible") this.reconcile()
+    }
+    document.addEventListener("visibilitychange", this.visibilityHandler)
     this.scrollBottom()
+  }
+
+  disconnect() {
+    document.removeEventListener("visibilitychange", this.visibilityHandler)
+    clearTimeout(this.timeout)
   }
 
   send(event) {
@@ -18,10 +34,10 @@ export default class extends Controller {
     const text = this.inputTarget.value.trim()
     if (!text || this.inputTarget.disabled) return
 
-    this.appendLine("user", `${this.host}:~$ `, text)
-    const pending = this.appendLine("dim", "", "[worker] aguardando upstream…")
     this.inputTarget.disabled = true
     this.inputTarget.value = ""
+    this.attempts = 0
+    this.showPending("[worker] aguardando upstream…")
     this.scrollBottom()
 
     fetch("/v1/chat/completions", {
@@ -35,34 +51,89 @@ export default class extends Controller {
       })
     })
       .then(async (response) => {
-        const payload = await response.json().catch(() => null)
         if (!response.ok) {
-          throw new Error(payload?.error?.message || payload?.error || `HTTP ${response.status}`)
+          const payload = await response.json().catch(() => null)
+          this.dropPending()
+          this.appendLine("err", "", `erro: ${payload?.error?.message || payload?.error || `HTTP ${response.status}`}`)
+          this.inputTarget.focus()
+          return
         }
-        const message = payload?.choices?.[0]?.message || {}
-        String(message.reasoning_content || "")
-          .split("\n")
-          .map((line) => line.trim())
-          .filter(Boolean)
-          .forEach((line) => this.appendLine("dim", "", `[stderr] ${line}`))
-        const content = String(message.content || "")
-        content
-          .split("\n")
-          .map((line) => line.trim())
-          .filter(Boolean)
-          .forEach((line) => this.appendLine("out", "", `=> ${line}`))
-        this.speak(content)
+        this.reconcile()
       })
-      .catch((error) => {
-        this.appendLine("dim", "", "[retrying upstream…]")
-        this.appendLine("err", "", `erro: ${error.message || error}`)
+      .catch(() => {
+        // Network died under us (screen lock / background). The server keeps
+        // running; repair from the server instead of failing hard.
+        this.showPending("[worker] reconectando…")
+        this.scheduleReconcile(400)
       })
       .finally(() => {
-        pending.remove()
         this.inputTarget.disabled = false
-        this.scrollBottom()
         this.inputTarget.focus()
       })
+  }
+
+  async reconcile() {
+    if (this.reconciling) return false
+    this.reconciling = true
+    try {
+      const response = await fetch("/v1/chat/messages")
+      if (!response.ok) return false
+      const rows = await response.json()
+
+      let changed = false
+      let lastNewAssistant = null
+      rows.forEach((row) => {
+        if (this.rendered.has(row.id)) return
+        changed = true
+        this.renderRow(row)
+        this.rendered.add(row.id)
+        if (row.role === "assistant") lastNewAssistant = row
+      })
+
+      const last = rows[rows.length - 1]
+      const orphan = Boolean(last && last.role === "user")
+      if (orphan) {
+        if (this.attempts === 0) this.showPending("[worker] aguardando upstream…")
+        else this.showPending("[worker] reconectando…")
+        this.attempts += 1
+        if (this.attempts < 6) {
+          this.scheduleReconcile(8000)
+        } else {
+          this.attempts = 999
+          this.dropPending()
+          this.appendLine("dim", "", "resposta interrompida — recarregue a página para continuar")
+        }
+      } else {
+        this.dropPending()
+        this.attempts = 0
+      }
+
+      if (lastNewAssistant && this.speech) this.speak(lastNewAssistant.content)
+      if (changed) this.scrollBottom()
+      return true
+    } finally {
+      this.reconciling = false
+    }
+  }
+
+  scheduleReconcile(delay) {
+    clearTimeout(this.timeout)
+    this.timeout = setTimeout(() => {
+      if (this.attempts < 999) this.reconcile()
+    }, delay)
+  }
+
+  renderRow(row) {
+    if (row.role === "user") {
+      this.appendLine("", `${this.host}:~$ `, row.content, row)
+    } else if (row.role === "assistant") {
+      String(row.reasoning_content || "")
+        .split("\n").map((line) => line.trim()).filter(Boolean)
+        .forEach((line) => this.appendLine("dim", "", `[stderr] ${line}`, row))
+      String(row.content || "")
+        .split("\n").map((line) => line.trim()).filter(Boolean)
+        .forEach((line) => this.appendLine("out", "", `=> ${line}`, row))
+    }
   }
 
   // Phone-local voice: each reply is spoken by the device's own speech engine
@@ -85,9 +156,22 @@ export default class extends Controller {
     return pt.find((v) => v.lang === "pt-BR") || pt[0] || null
   }
 
-  appendLine(cls, prompt, text) {
+  showPending(text) {
+    this.dropPending()
+    this.appendLine("dim pending", "", text)
+  }
+
+  dropPending() {
+    this.logTarget.querySelector(".pending")?.remove()
+  }
+
+  appendLine(cls, prompt, text, row) {
     const div = document.createElement("div")
     div.className = `ln ${cls}`
+    if (row) {
+      div.dataset.bentoId = row.id
+      div.dataset.bentoRole = row.role
+    }
     if (prompt) {
       const span = document.createElement("span")
       span.className = "prompt"

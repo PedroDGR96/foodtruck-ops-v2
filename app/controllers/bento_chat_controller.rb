@@ -11,6 +11,7 @@ class BentoChatController < ApplicationController
 
   HISTORY_RENDER_LIMIT = 50
   HISTORY_FETCH_LIMIT = 250
+  HISTORY_JSON_LIMIT = 60
 
   def show
     authorize :bento_chat, :show?
@@ -29,6 +30,29 @@ class BentoChatController < ApplicationController
                             .reverse
                             .reject { |message| message.role == "system" }
                             .last(HISTORY_RENDER_LIMIT)
+  end
+
+  # Reconcile source for the console after phone suspension: the browser fetch
+  # dies on screen lock while the server keeps generating, so the client
+  # re-hydrates from here instead of retrying the POST (which would duplicate
+  # rows). Oldest first, no system rows.
+  def messages
+    authorize :bento_chat, :messages?
+
+    rows = BentoMessage.where.not(role: "system")
+                       .reorder(created_at: :desc, id: :desc)
+                       .limit(HISTORY_JSON_LIMIT)
+                       .to_a
+                       .reverse
+
+    render json: rows.map do |message|
+      {
+        id: message.id,
+        role: message.role,
+        content: message.content,
+        reasoning_content: message.reasoning_content
+      }
+    end
   end
 
   def create
