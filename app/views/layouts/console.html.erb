@@ -11,7 +11,7 @@
   </head>
   <body data-controller="bento-chat">
     <div id="bar" aria-hidden="true">
-      <span class="t">pedro@bento</span><span>~</span><span>session/3087</span>
+      <span class="t"><%= @hostname %></span><span>~</span><span><%= @session %></span>
       <span class="st">── bootstrap ok</span>
     </div>
 
@@ -19,7 +19,7 @@
       <%= yield %>
     </div>
 
-    <form id="line" data-bento-chat-target="form" data-action="submit->bento-chat#send" autocomplete="off">
+    <form id="line" data-bento-chat-target="form" data-bento-chat-host="<%= @hostname %>" data-action="submit->bento-chat#send" autocomplete="off">
       <span class="prompt">$</span>
       <input id="inp" data-bento-chat-target="input" placeholder="_" autofocus
              autocapitalize="off" autocorrect="off" autocomplete="off"

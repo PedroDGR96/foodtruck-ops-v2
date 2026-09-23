@@ -9,6 +9,9 @@ Local services (see `compose.yml`):
 - redis: `127.0.0.1:6382` (container `6379`)
 
 ## Run the test suite
+**After any new migration**, also run `bin/db-prepare` against the compose `test` DB
+(`bentolocal_ops_test`) or targeted rspec shows stale-schema failures — `bin/ci` prepares
+its own `bentolocal_ops_test_t13` internally.
 ```bash
 docker compose --profile test run --rm \
   -e DATABASE_URL=postgresql://app:app@db:5432/bentolocal_ops_test?sslmode=require \

@@ -21,7 +21,6 @@ gem "pundit", "~> 2.4"
 gem "rails-i18n", "~> 8.0"
 
 group :development, :test do
-  gem "rswag", "~> 2.16"
   gem "brakeman", require: false
   gem "bundler-audit", require: false
   gem "rubocop-rails-omakase", require: false
