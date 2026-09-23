@@ -77,9 +77,16 @@ class BentoChatController < ApplicationController
 
     # Bounded window: the last 20 verbatim user/assistant rows (oldest first),
     # excluding the row we just saved, then the current user message last.
-    history = BentoHistory.call(excluding_id: user_message.id)
+    # A covert account starts clean: no shared conversation thread is spliced,
+    # only its own archive (recall) remains reachable.
+    history = covert_mode? ? [] : BentoHistory.call(excluding_id: user_message.id)
 
-    system_block = BentoSystemBlock.build(recall: BentoRecall.call)
+    recall = BentoRecall.call
+    system_block = if covert_mode?
+                     BentoCoderSystem.build(recall: recall)
+                   else
+                     BentoSystemBlock.build(recall: recall)
+                   end
     system_block += "\n\n#{BentoCoderDirective.content}" if covert_mode?
 
     payload = LmStudio::RequestBuilder.build(

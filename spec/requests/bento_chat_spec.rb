@@ -355,5 +355,36 @@ RSpec.describe "BentoChat", type: :request do
       expect(mock.last_payload[:messages].first[:content])
         .to include("MODO COBERTO — OPERADOR CODER")
     end
+
+    it "starts the covert conversation clean: own identity, no shared chat thread, archive still reachable" do
+      tenancy do
+        create(:bento_message, business: business, role: "user", user_id: owner.id,
+                               content: "ontem pedi resumo do deploy", created_at: 2.hours.ago)
+        create(:bento_message, business: business, role: "assistant",
+                               content: "resposta de ontem", created_at: 1.hour.ago)
+      end
+      mock = LmStudio::MockClient.new
+      LmStudio::Registry.register(:lm_studio, mock)
+      login_as coder, scope: :user
+
+      post "/v1/chat/completions",
+           params: { model: "bento-mvp", messages: [ { role: "user", content: "oi" } ] },
+           as: :json
+
+      expect(response).to have_http_status(:ok)
+      payload = mock.last_payload
+      system = payload[:messages].first[:content]
+
+      # Own fresh identity, not the shared soul/memory block.
+      expect(system).to include("CONTEXTO INICIAL DO MÓDULO COBERTO")
+      # No verbatim shared thread: system + the new user message only.
+      contents = payload[:messages].map { |message| message[:content] || message["content"] }
+      expect(payload[:messages].length).to eq(2)
+      expect(contents).not_to include("ontem pedi resumo do deploy")
+      expect(contents).not_to include("resposta de ontem")
+      # Memory is still reachable through the archive digest.
+      expect(system).to include("===== ARQUIVO — sessões anteriores =====")
+      expect(system).to include("EU: ontem pedi resumo do deploy")
+    end
   end
 end
