@@ -2,10 +2,10 @@ require_relative "base"
 require_relative "client"
 
 module LmStudio
-  # Resilience wrapper mirroring the road daemon (bento-road-3087.py): a 502
-  # from the primary server is retried against a chain of spare LM Studio
-  # servers, once each, in order. Payloads carrying an image (vision) never
-  # fall back — the spares are text-only and must not receive one.
+  # Resilience wrapper mirroring the road daemon (bento-road-3087.py): a 429 or
+  # 502 from the primary server is retried against a chain of spare LM Studio
+  # servers, once each, in order. Image payloads may use only spares explicitly
+  # marked vision-capable; text-only custom spares never receive images.
   #
   # Spares come from BENTO_FALLBACK_MODELS, e.g.
   #   "qwen3.8-9b-heretic-uncensored-nvfp4@http://192.168.0.85:8000,qwen3.8-9b-distill-uncensored-heretic"
@@ -13,6 +13,10 @@ module LmStudio
   # behaves exactly like the plain client.
   class FallbackClient < Base
     RETRYABLE_STATUSES = [ 429, 502 ].freeze
+    VISION_FALLBACK_MODELS = [
+      "qwen3.8-9b-heretic-uncensored-nvfp4",
+      "qwen3.8-9b-distill-uncensored-heretic"
+    ].freeze
     DEFAULT_FALLBACK_MODELS = [
       "qwen3.8-9b-heretic-uncensored-nvfp4@http://192.168.0.85:1234",
       "qwen3.8-9b-distill-uncensored-heretic@http://192.168.0.245:1234"
@@ -28,13 +32,17 @@ module LmStudio
     # Real adapters wired from the environment.
     def self.from_env(env = ENV.fetch("BENTO_FALLBACK_MODELS", DEFAULT_FALLBACK_MODELS))
       spares = parse_specs(env).map do |spec|
-        { model: spec[:model], client: Client.new(base_url: spec[:url]) }
+        {
+          model: spec[:model],
+          client: Client.new(base_url: spec[:url]),
+          vision: VISION_FALLBACK_MODELS.include?(spec[:model])
+        }
       end
       new(primary: Client.new, spares: spares)
     end
 
     def chat(payload)
-      return @primary.chat(payload) if payload_has_image?(payload)
+      return @primary.chat(payload) if payload_has_image?(payload) && !vision_fallback_allowed?
 
       reply = @primary.chat(payload)
       return reply unless retryable_status?(reply.status)
@@ -73,6 +81,10 @@ module LmStudio
 
     def payload_has_image?(payload)
       self.class.payload_has_image?(payload)
+    end
+
+    def vision_fallback_allowed?
+      @spares.all? { |spare| spare[:vision] }
     end
 
     def retryable_status?(status)

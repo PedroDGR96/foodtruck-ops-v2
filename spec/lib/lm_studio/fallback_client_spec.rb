@@ -112,9 +112,20 @@ RSpec.describe LmStudio::FallbackClient do
     expect(second.last_payload["model"]).to eq("b")
   end
 
-  it "skips the whole chain when the payload carries an image" do
+  it "uses vision-capable spares for image payloads" do
     spare = stub_client(status: 200)
-    client = described_class.new(primary: stub_client(status: 429), spares: [ { model: "spare", client: spare } ])
+    client = described_class.new(primary: stub_client(status: 429), spares: [ { model: "qwen3.8-9b-heretic-uncensored-nvfp4", client: spare, vision: true } ])
+
+    reply = client.chat(image_payload)
+
+    expect(reply.status).to eq(200)
+    expect(spare.last_payload["model"]).to eq("qwen3.8-9b-heretic-uncensored-nvfp4")
+    expect(spare.last_payload["messages"]).to eq(image_payload["messages"])
+  end
+
+  it "does not send image payloads to text-only spares" do
+    spare = stub_client(status: 200)
+    client = described_class.new(primary: stub_client(status: 429), spares: [ { model: "text-only", client: spare, vision: false } ])
 
     reply = client.chat(image_payload)
 
