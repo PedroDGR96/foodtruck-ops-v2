@@ -42,14 +42,12 @@ module Tenancy
   end
 
   def restore_business_id(previous)
-    if previous && !previous.blank?
-      set_local!(previous)
-    else
-      reset_local!
-    end
-  end
-
-  def reset_local!
-    ActiveRecord::Base.connection.execute("RESET app.business_id")
+    # Restore the outer tenant when one existed. When there was none we must
+    # NOT clear the GUC here: ActiveRecord defers some statements (e.g. a
+    # has_one_attached touch) until after the block but inside this same
+    # transaction, and a blank GUC makes every RLS policy raise a uuid cast
+    # error. Leaving the block's value in place is safe — SET LOCAL is
+    # discarded when the transaction commits/rolls back.
+    set_local!(previous) if previous.present?
   end
 end
