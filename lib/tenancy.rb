@@ -14,19 +14,22 @@ module Tenancy
     rethrow = false
     caught = nil
     Current.set(business: business) do
+      previous = current_business_id
       ActiveRecord::Base.transaction(requires_new: true) do
-        previous = current_business_id
-        begin
-          set_local!(business_id)
-          caught = catch(:warden) do
-            result = yield
-            rethrow = true
-            nil
-          end
-        ensure
-          restore_business_id(previous)
+        set_local!(business_id)
+        caught = catch(:warden) do
+          result = yield
+          rethrow = true
+          nil
         end
       end
+      # Restore only AFTER the transaction/savepoint ended. Deferred statements
+      # (e.g. a has_one_attached touch) run while the data is being committed,
+      # still inside this transaction, and need the GUC set to pass the RLS
+      # policies. At a top-level commit `SET LOCAL` reverts by itself; a
+      # savepoint RELEASE keeps the value, so the explicit restore below is
+      # what guarantees the GUC is cleared/restored once we are done.
+      restore_business_id(previous)
       throw :warden, caught unless rethrow
     end
     result
@@ -42,12 +45,14 @@ module Tenancy
   end
 
   def restore_business_id(previous)
-    # Restore the outer tenant when one existed. When there was none we must
-    # NOT clear the GUC here: ActiveRecord defers some statements (e.g. a
-    # has_one_attached touch) until after the block but inside this same
-    # transaction, and a blank GUC makes every RLS policy raise a uuid cast
-    # error. Leaving the block's value in place is safe — SET LOCAL is
-    # discarded when the transaction commits/rolls back.
-    set_local!(previous) if previous.present?
+    # Restore the outer tenant when one existed. When there was none, clear the
+    # GUC: an outer transaction may still be open (savepoint path) and must not
+    # inherit our tenant. This runs after the transaction ended, so deferred
+    # statements have already committed with the tenant in place.
+    if previous.present?
+      set_local!(previous)
+    else
+      ActiveRecord::Base.connection.execute("RESET app.business_id")
+    end
   end
 end

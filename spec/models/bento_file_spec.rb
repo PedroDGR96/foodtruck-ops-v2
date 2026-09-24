@@ -24,8 +24,12 @@ RSpec.describe BentoFile, type: :model do
       type: "text/plain"
     )
 
-    file = Tenancy.with_business(business) { build(:bento_file, business: business, name: "relatorio.txt") }
-    Tenancy.with_business(business) { file.attach_upload!(uploaded) }
+    file = Tenancy.with_business(business) do
+      record = create(:bento_file, business: business, name: "relatorio.txt")
+      record.attach_upload!(uploaded)
+      record.save!
+      record
+    end
 
     expect(file.content_type).to eq("text/plain")
     expect(file.byte_size).to eq(9)
