@@ -1,0 +1,159 @@
+require "rails_helper"
+require Rails.root.join("lib/lm_studio/mock_client")
+require Rails.root.join("lib/lm_studio/fallback_client")
+
+RSpec.describe LmStudio::FallbackClient do
+  let(:image_payload) do
+    {
+      "model" => "bento-mvp",
+      "messages" => [
+        { "role" => "user", "content" => [
+          { "type" => "text", "text" => "o que há na foto?" },
+          { "type" => "image_url", "image_url" => { "url" => "data:image/png;base64,AAAA" } }
+        ] }
+      ]
+    }
+  end
+
+  let(:text_payload) do
+    { "model" => "bento-mvp", "messages" => [ { "role" => "user", "content" => "resumo do dia" } ] }
+  end
+
+  def stub_client(status:, reply: nil)
+    LmStudio::MockClient.new(status: status, reply: reply || { "ok" => true })
+  end
+
+  it "does not call any spare when the primary answers successfully" do
+    spare = stub_client(status: 200)
+    primary = stub_client(status: 201)
+    client = described_class.new(primary: primary, spares: [ { model: "spare", client: spare } ])
+
+    reply = client.chat(text_payload)
+
+    expect(reply).to be_success
+    expect(spare.last_payload).to be_nil
+  end
+
+  it "retries the spare once when the primary answers 502, swapping the model" do
+    spare = stub_client(status: 200)
+    client = described_class.new(primary: stub_client(status: 502), spares: [ { model: "spare-nvfp4", client: spare } ])
+    expect(spare).to receive(:chat).once.and_call_original
+
+    reply = client.chat(text_payload)
+
+    expect(reply.status).to eq(200)
+    expect(spare.last_payload["model"]).to eq("spare-nvfp4")
+    expect(spare.last_payload["messages"]).to eq(text_payload["messages"])
+  end
+
+  it "retries the first spare when the primary answers 429" do
+    spare = stub_client(status: 200)
+    client = described_class.new(primary: stub_client(status: 429), spares: [ { model: "spare", client: spare } ])
+
+    reply = client.chat(text_payload)
+
+    expect(reply.status).to eq(200)
+    expect(spare.last_payload["model"]).to eq("spare")
+  end
+
+  it "continues to the second spare when the first spare answers 429" do
+    first = stub_client(status: 429)
+    second = stub_client(status: 200)
+    client = described_class.new(
+      primary: stub_client(status: 502),
+      spares: [ { model: "first", client: first }, { model: "second", client: second } ]
+    )
+
+    reply = client.chat(text_payload)
+
+    expect(reply.status).to eq(200)
+    expect(first.last_payload["model"]).to eq("first")
+    expect(second.last_payload["model"]).to eq("second")
+  end
+
+  it "preserves a terminal 429 body and status after the full chain fails" do
+    first = stub_client(status: 429, reply: { "error" => "first 429" })
+    second = stub_client(status: 429, reply: { "error" => "final 429" })
+    client = described_class.new(
+      primary: stub_client(status: 429),
+      spares: [ { model: "first", client: first }, { model: "second", client: second } ]
+    )
+
+    reply = client.chat(text_payload)
+
+    expect(reply.status).to eq(429)
+    expect(reply.body).to eq({ "error" => "final 429" })
+  end
+
+  it "does not fall back on an arbitrary 4xx response" do
+    spare = stub_client(status: 200)
+    client = described_class.new(primary: stub_client(status: 401), spares: [ { model: "spare", client: spare } ])
+
+    reply = client.chat(text_payload)
+
+    expect(reply.status).to eq(401)
+    expect(spare.last_payload).to be_nil
+  end
+  it "walks the whole chain and passes through the final 502 body when every spare fails" do
+    first = stub_client(status: 502, reply: { "error" => "first" })
+    second = stub_client(status: 502, reply: { "error" => "final" })
+    client = described_class.new(
+      primary: stub_client(status: 502),
+      spares: [ { model: "a", client: first }, { model: "b", client: second } ]
+    )
+    expect(first).to receive(:chat).once.and_call_original
+    expect(second).to receive(:chat).once.and_call_original
+
+    reply = client.chat(text_payload)
+
+    expect(reply.status).to eq(502)
+    expect(reply.body).to eq({ "error" => "final" })
+    expect(first.last_payload["model"]).to eq("a")
+    expect(second.last_payload["model"]).to eq("b")
+  end
+
+  it "skips the whole chain when the payload carries an image" do
+    spare = stub_client(status: 200)
+    client = described_class.new(primary: stub_client(status: 429), spares: [ { model: "spare", client: spare } ])
+
+    reply = client.chat(image_payload)
+
+    expect(reply.status).to eq(429)
+    expect(spare.last_payload).to be_nil
+  end
+
+  it "parses bare and url-suffixed spare specs from the env" do
+    specs = described_class.parse_specs(
+      " qwen@http://192.168.0.85:8000, qwen2 "
+    )
+
+    expect(specs).to eq([
+      { model: "qwen", url: "http://192.168.0.85:8000" },
+      { model: "qwen2", url: LmStudio::DEFAULT_URL }
+    ])
+  end
+
+  it "detects images in payloads with symbol or string keys" do
+    expect(described_class.payload_has_image?(image_payload)).to be(true)
+    expect(described_class.payload_has_image?(text_payload)).to be(false)
+  end
+
+  it "builds the approved .85 then .245 default chain" do
+    client = described_class.from_env
+
+    expect(client.spares.map { |spare| spare[:model] }).to eq([
+      "qwen3.8-9b-heretic-uncensored-nvfp4",
+      "qwen3.8-9b-distill-uncensored-heretic"
+    ])
+    expect(client.spares.map { |spare| spare[:client].base_url }).to eq([
+      "http://192.168.0.85:1234",
+      "http://192.168.0.245:1234"
+    ])
+  end
+
+  it "builds an empty chain from an empty env" do
+    client = described_class.from_env("")
+
+    expect(client.spares).to be_empty
+  end
+end

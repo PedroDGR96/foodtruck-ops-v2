@@ -21,6 +21,8 @@ x-rails: &rails
     VIPS_BLOCK_UNTRUSTED: "1"
     # The Bento AI local model stack (LM Studio) off the dev host.
     LM_STUDIO_URL: http://host.docker.internal:8000
+    STT_ENABLED: ${STT_ENABLED:-0}
+    STT_URL: ${STT_URL:-http://host.docker.internal:8091}
     # Field-level encryption key base. Fixed per-project value so
     # ActiveRecord::Encryption derives the SAME key across every boot/restart
     # (the app has no master.key; without this, secret_key_base is auto-generated

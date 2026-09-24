@@ -5,7 +5,7 @@ module LmStudio
 
   class Response < Data.define(:status, :body)
     def success?
-      status == 200
+      status.between?(200, 299)
     end
   end
 

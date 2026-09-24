@@ -63,3 +63,18 @@ body {
   caret-color: #00ff66;
 }
 #inp:disabled { opacity: .5; }
+#attach {
+  background: transparent;
+  border: 1px solid #0a3d1f;
+  border-radius: 4px;
+  color: #7fd9a2;
+  font-size: 16px;
+  line-height: 1;
+  padding: 4px 8px;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+#attach:hover, #attach:focus-visible, #mic:hover, #mic:focus-visible { border-color: #00ff66; color: #00ff66; outline: 0; }
+#attach.has-image { border-color: #00ff66; color: #00994d; }
+#mic { background: transparent; border: 1px solid #0a3d1f; border-radius: 4px; color: #7fd9a2; font-size: 16px; line-height: 1; padding: 4px 8px; cursor: pointer; flex: 0 0 auto; }
+#mic.recording { border-color: #ff7a5c; color: #ff7a5c; }

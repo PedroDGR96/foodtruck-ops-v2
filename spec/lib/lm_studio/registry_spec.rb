@@ -6,8 +6,8 @@ RSpec.describe LmStudio::Registry do
   before { described_class.reset! }
   after { described_class.reset! }
 
-  it "defaults to the real client under :lm_studio" do
-    expect(described_class.adapter_for(:lm_studio)).to be_a(LmStudio::Client)
+  it "defaults to the real client (via the fallback wrapper) under :lm_studio" do
+    expect(described_class.adapter_for(:lm_studio)).to be_a(LmStudio::FallbackClient)
   end
 
   it "defaults to the mock provider when LM_STUDIO_MOCK is set" do
@@ -40,6 +40,6 @@ RSpec.describe LmStudio::Registry do
 
     described_class.reset!
 
-    expect(described_class.adapter_for(:lm_studio)).to be_a(LmStudio::Client)
+    expect(described_class.adapter_for(:lm_studio)).to be_a(LmStudio::FallbackClient)
   end
 end

@@ -22,15 +22,17 @@ class DiaryImport
     return { imported: 0, skipped: 0 } unless @dir.directory?
 
     Tenancy.with_business(@business) do
-      @dir.glob("*.md").sort_by { |path| path.basename.to_s }.each_with_object({ imported: 0, skipped: 0 }) do |path, totals|
-        contents = sanitize(path.read)
-        next if contents.blank?
+      BentoMessage.transaction do
+        @dir.glob("*.md").sort_by { |path| path.basename.to_s }.each_with_object({ imported: 0, skipped: 0 }) do |path, totals|
+          contents = sanitize(path.read)
+          next if contents.blank?
 
-        if BentoMessage.exists?(business: @business, role: ROW_ROLE, content: contents)
-          totals[:skipped] += 1
-        else
-          BentoMessage.create!(business: @business, role: ROW_ROLE, content: contents)
-          totals[:imported] += 1
+          if BentoMessage.exists?(business: @business, role: ROW_ROLE, content: contents)
+            totals[:skipped] += 1
+          else
+            BentoMessage.create!(business: @business, role: ROW_ROLE, content: contents)
+            totals[:imported] += 1
+          end
         end
       end
     end
