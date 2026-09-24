@@ -88,16 +88,21 @@ class BentoChatController < ApplicationController
     # only its own archive (recall) remains reachable.
     history = covert_mode? ? [] : BentoHistory.call(excluding_id: user_message.id)
 
-    recall = BentoRecall.call
-    long_term = BentoLongTermMemory.recent_summary if covert_mode? && Current.business_id
-    system_block = if covert_mode?
-                     BentoCoderSystem.build(recall: recall, long_term: long_term)
+    if testing_profile?
+      system_block = BentoTestingSystem.build
     else
-                     BentoSystemBlock.build(recall: recall)
+      recall = BentoRecall.call
+      long_term = BentoLongTermMemory.recent_summary if covert_mode? && Current.business_id
+      system_block = if covert_mode?
+                       BentoCoderSystem.build(recall: recall, long_term: long_term)
+      else
+                       BentoSystemBlock.build(recall: recall)
+      end
+
+      system_block += "\n\n#{BentoCoderDirective.content}" if covert_mode?
+      system_block += "\n\n#{files_context}"
     end
 
-    system_block += "\n\n#{BentoCoderDirective.content}" if covert_mode?
-    system_block += "\n\n#{files_context}"
 
     payload = LmStudio::RequestBuilder.build(
       {
@@ -298,6 +303,11 @@ class BentoChatController < ApplicationController
   def covert_mode?
     current_user.covert_mode?
   end
+
+  def testing_profile?
+    current_user.email.to_s.split("@").first.to_s.casecmp?("testing")
+  end
+
 
   # Derive the terminal's identity from the signed-in user and their business
   # (pedro@bento for the seeded Bento Local), with sensible plain fallbacks.
