@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -73,7 +74,8 @@ def transcribe(audio):
         )
 
     lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
-    return "\n".join(lines).strip()
+    lines = [re.sub(r"^\[[^\]]+\]\s*", "", line).strip() for line in lines]
+    return "\n".join(line for line in lines if line).strip()
 
 
 class Handler(BaseHTTPRequestHandler):
