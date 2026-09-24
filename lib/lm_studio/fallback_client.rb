@@ -42,17 +42,27 @@ module LmStudio
     end
 
     def chat(payload)
-      return @primary.chat(payload) if payload_has_image?(payload) && !vision_fallback_allowed?
+      return chat_spares(payload) if fast_mode? && eligible_spares(payload).any?
+      return @primary.chat(payload) if fast_mode?
 
       reply = @primary.chat(payload)
       return reply unless retryable_status?(reply.status)
 
-      @spares.each do |spare|
+      chat_spares(payload, reply)
+    end
+
+    def chat_spares(payload, final_reply = nil)
+      reply = final_reply
+      eligible_spares(payload).each do |spare|
         retry_payload = payload.to_h.transform_keys(&:to_s).merge("model" => spare[:model])
         reply = spare[:client].chat(retry_payload)
         return reply unless retryable_status?(reply.status)
       end
       reply
+    end
+
+    def fast_mode?
+      defined?(Current) && Current.chat_mode.to_s.strip.downcase == "fast"
     end
 
     # VLM guard: true when any message content carries an image_url part.
@@ -83,8 +93,10 @@ module LmStudio
       self.class.payload_has_image?(payload)
     end
 
-    def vision_fallback_allowed?
-      @spares.all? { |spare| spare[:vision] }
+    def eligible_spares(payload)
+      return @spares unless payload_has_image?(payload)
+
+      @spares.select { |spare| spare[:vision] }
     end
 
     def retryable_status?(status)

@@ -234,6 +234,96 @@ RSpec.describe "BentoChat", type: :request do
       expect(response).to have_http_status(:unauthorized)
     end
 
+    it "defaults absent mode to smart in the request context" do
+      mock = LmStudio::MockClient.new
+      LmStudio::Registry.register(:lm_studio, mock)
+      allow(Current).to receive(:chat_mode=).and_call_original
+      login_as owner, scope: :user
+
+      post "/v1/chat/completions",
+           params: { model: "bento-mvp", messages: [ { role: "user", content: "oi" } ] },
+           as: :json
+
+      expect(response).to have_http_status(:ok)
+      expect(Current).to have_received(:chat_mode=).with("smart")
+    end
+
+    it "preserves an explicit fast mode in the request context" do
+      mock = LmStudio::MockClient.new
+      LmStudio::Registry.register(:lm_studio, mock)
+      allow(Current).to receive(:chat_mode=).and_call_original
+      login_as owner, scope: :user
+
+      post "/v1/chat/completions",
+           params: { model: "bento-mvp", mode: " FAST ", messages: [ { role: "user", content: "oi rápido" } ] },
+           as: :json
+
+      expect(response).to have_http_status(:ok)
+      expect(Current).to have_received(:chat_mode=).with("fast")
+    end
+
+    it "defaults invalid and blank modes to smart" do
+      mock = LmStudio::MockClient.new
+      LmStudio::Registry.register(:lm_studio, mock)
+      allow(Current).to receive(:chat_mode=).and_call_original
+      login_as owner, scope: :user
+
+      [ "unknown", "   " ].each do |mode|
+        post "/v1/chat/completions",
+             params: { model: "bento-mvp", mode: mode, messages: [ { role: "user", content: "oi" } ] },
+             as: :json
+      end
+
+      expect(response).to have_http_status(:ok)
+      expect(Current).to have_received(:chat_mode=).with("smart").twice
+    end
+
+    it "routes Fast text through .85 then .245 without calling 27B" do
+      primary = LmStudio::MockClient.new(status: 200)
+      first = LmStudio::MockClient.new(status: 429, reply: { "error" => { "message" => "busy" } })
+      second = LmStudio::MockClient.new(reply: { "choices" => [ { "message" => { "content" => "fast reply" } } ] })
+      client = LmStudio::FallbackClient.new(
+        primary: primary,
+        spares: [
+          { model: "qwen3.8-9b-heretic-uncensored-nvfp4", client: first, vision: true },
+          { model: "qwen3.8-9b-distill-uncensored-heretic", client: second, vision: true }
+        ]
+      )
+      LmStudio::Registry.register(:lm_studio, client)
+      login_as owner, scope: :user
+
+      post "/v1/chat/completions",
+           params: { model: "bento-mvp", mode: "fast", messages: [ { role: "user", content: "rápido" } ] },
+           as: :json
+
+      expect(response).to have_http_status(:ok)
+      expect(primary.last_payload).to be_nil
+      expect(first.last_payload["model"]).to eq("qwen3.8-9b-heretic-uncensored-nvfp4")
+      expect(second.last_payload["model"]).to eq("qwen3.8-9b-distill-uncensored-heretic")
+    end
+
+    it "routes Smart text through 27B before the approved chain" do
+      primary = LmStudio::MockClient.new(status: 502, reply: { "error" => { "message" => "27B busy" } })
+      spare = LmStudio::MockClient.new(reply: { "choices" => [ { "message" => { "content" => "smart fallback" } } ] })
+      client = LmStudio::FallbackClient.new(
+        primary: primary,
+        spares: [ { model: "qwen3.8-9b-heretic-uncensored-nvfp4", client: spare, vision: true } ]
+      )
+      LmStudio::Registry.register(:lm_studio, client)
+      Current.reset
+      allow(Current).to receive(:chat_mode=).and_call_original
+      login_as owner, scope: :user
+
+      post "/v1/chat/completions",
+           params: { model: "bento-mvp", mode: "smart", messages: [ { role: "user", content: "inteligente" } ] },
+           as: :json
+
+      expect(response).to have_http_status(:ok)
+      expect(Current).to have_received(:chat_mode=).with("smart")
+      expect(primary.last_payload[:model]).to eq("qwen3.8-27b-uncensored-hauhaucs-aggressive-mtp")
+      expect(spare.last_payload["model"]).to eq("qwen3.8-9b-heretic-uncensored-nvfp4")
+    end
+
     it "returns 400 when no user message is provided" do
       login_as owner, scope: :user
 
@@ -458,6 +548,27 @@ RSpec.describe "BentoChat", type: :request do
           row = BentoMessage.where(role: "user").order(:created_at).last
           expect(row.content).to eq("[imagem: foto.png]\no que está na foto?")
         end
+      end
+
+      it "keeps image payloads on the multimodal primary and never text-only spares" do
+        primary = LmStudio::MockClient.new
+        text_only = LmStudio::MockClient.new
+        client = LmStudio::FallbackClient.new(
+          primary: primary,
+          spares: [ { model: "text-only", client: text_only, vision: false } ]
+        )
+        LmStudio::Registry.register(:lm_studio, client)
+        image_id = attach_image
+        login_as owner, scope: :user
+
+        post "/v1/chat/completions",
+             params: { model: "qwen3.8-27b-uncensored-hauhaucs-aggressive-mtp", image_id: image_id,
+                       messages: [ { role: "user", content: "descreva" } ] },
+             as: :json
+
+        expect(response).to have_http_status(:ok)
+        expect(primary.last_payload[:model]).to eq(LmStudio::DEFAULT_MODEL)
+        expect(text_only.last_payload).to be_nil
       end
 
       it "answers 404 for an unknown or non-image image_id, persisting nothing" do

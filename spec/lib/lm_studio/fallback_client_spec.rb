@@ -34,6 +34,61 @@ RSpec.describe LmStudio::FallbackClient do
     expect(spare.last_payload).to be_nil
   end
 
+  it "starts Fast text at .85 and continues to .245 without calling 27B" do
+    primary = stub_client(status: 200)
+    first = stub_client(status: 502)
+    second = stub_client(status: 200)
+    client = described_class.new(
+      primary: primary,
+      spares: [
+        { model: "qwen3.8-9b-heretic-uncensored-nvfp4", client: first, vision: true },
+        { model: "qwen3.8-9b-distill-uncensored-heretic", client: second, vision: true }
+      ]
+    )
+
+    reply = Current.set(chat_mode: "fast") { client.chat(text_payload) }
+
+    expect(reply.status).to eq(200)
+    expect(primary.last_payload).to be_nil
+    expect(first.last_payload["model"]).to eq("qwen3.8-9b-heretic-uncensored-nvfp4")
+    expect(second.last_payload["model"]).to eq("qwen3.8-9b-distill-uncensored-heretic")
+  end
+
+  it "keeps Fast vision on the .85 then .245 vision-capable chain" do
+    primary = stub_client(status: 200)
+    first = stub_client(status: 502)
+    second = stub_client(status: 200)
+    client = described_class.new(
+      primary: primary,
+      spares: [
+        { model: "qwen3.8-9b-heretic-uncensored-nvfp4", client: first, vision: true },
+        { model: "qwen3.8-9b-distill-uncensored-heretic", client: second, vision: true }
+      ]
+    )
+
+    reply = Current.set(chat_mode: "fast") { client.chat(image_payload) }
+
+    expect(reply.status).to eq(200)
+    expect(primary.last_payload).to be_nil
+    expect(first.last_payload["messages"]).to eq(image_payload["messages"])
+    expect(second.last_payload["model"]).to eq("qwen3.8-9b-distill-uncensored-heretic")
+  end
+
+  it "keeps Smart vision on 27B before the approved chain" do
+    primary = stub_client(status: 502)
+    first = stub_client(status: 200)
+    client = described_class.new(
+      primary: primary,
+      spares: [ { model: "qwen3.8-9b-heretic-uncensored-nvfp4", client: first, vision: true } ]
+    )
+
+    reply = Current.set(chat_mode: "smart") { client.chat(image_payload) }
+
+    expect(reply.status).to eq(200)
+    expect(primary.last_payload["messages"]).to eq(image_payload["messages"])
+    expect(first.last_payload["model"]).to eq("qwen3.8-9b-heretic-uncensored-nvfp4")
+  end
+
   it "retries the spare once when the primary answers 502, swapping the model" do
     spare = stub_client(status: 200)
     client = described_class.new(primary: stub_client(status: 502), spares: [ { model: "spare-nvfp4", client: spare } ])
@@ -121,6 +176,28 @@ RSpec.describe LmStudio::FallbackClient do
     expect(reply.status).to eq(200)
     expect(spare.last_payload["model"]).to eq("qwen3.8-9b-heretic-uncensored-nvfp4")
     expect(spare.last_payload["messages"]).to eq(image_payload["messages"])
+  end
+
+  it "skips text-only spares and continues through later vision spares on 429/502" do
+    primary = stub_client(status: 502)
+    text_only = stub_client(status: 429)
+    first_vision = stub_client(status: 502)
+    second_vision = stub_client(status: 200)
+    client = described_class.new(
+      primary: primary,
+      spares: [
+        { model: "text-only", client: text_only, vision: false },
+        { model: "vision-first", client: first_vision, vision: true },
+        { model: "vision-second", client: second_vision, vision: true }
+      ]
+    )
+
+    reply = client.chat(image_payload)
+
+    expect(reply.status).to eq(200)
+    expect(text_only.last_payload).to be_nil
+    expect(first_vision.last_payload["model"]).to eq("vision-first")
+    expect(second_vision.last_payload["model"]).to eq("vision-second")
   end
 
   it "does not send image payloads to text-only spares" do
