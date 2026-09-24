@@ -15,7 +15,7 @@ import { Controller } from "@hotwired/stimulus"
 // Assistant replies may carry an `@file:name` / `@fim` block; the client
 // downloads the produced file and clips the block out of display and speech.
 export default class extends Controller {
-  static targets = ["log", "form", "input", "attach", "mic", "mode", "camera", "cameraPanel", "cameraPreview", "cameraSnapshot"]
+  static targets = ["log", "form", "input", "attach", "mic", "mode", "camera", "cameraPanel", "cameraPreview", "cameraSnapshot", "audioToggle", "callIndicator"]
 
   connect() {
     this.host = this.formTarget.dataset.host || "user@bento"
@@ -33,11 +33,20 @@ export default class extends Controller {
     this.attempts = 0
     this.cameraGeneration = 0
     this.cameraPending = false
-    this.pagehideHandler = () => this.stopCamera()
+    this.recordingGeneration = 0
+    this.recordingPending = false
+    this.audioEnabled = this.loadAudioEnabled()
+    this.pagehideHandler = () => {
+      this.stopCamera()
+      this.cancelRecording()
+    }
     window.addEventListener("pagehide", this.pagehideHandler)
     this.visibilityHandler = () => {
       if (document.visibilityState === "visible") this.reconcile()
-      else this.stopCamera()
+      else {
+        this.stopCamera()
+        this.cancelRecording()
+      }
     }
     document.addEventListener("visibilitychange", this.visibilityHandler)
     // The reply audio plays through an AudioContext; browsers only run it
@@ -56,6 +65,7 @@ export default class extends Controller {
     this.logTarget.addEventListener("click", this.downloadHandler)
     this.modeTarget.addEventListener("change", this.modeHandler)
     this.setCameraActive(false)
+    this.setAudioEnabledState()
     this.setAudioState(this.speech ? "som liga ao tocar" : "som off")
     this.scrollBottom()
   }
@@ -69,8 +79,8 @@ export default class extends Controller {
     this.logTarget.removeEventListener("click", this.downloadHandler)
     this.modeTarget.removeEventListener("change", this.modeHandler)
     this.stopCamera()
+    this.cancelRecording()
     if (this.audioCtx) this.audioCtx.close()
-    this.stopRecording()
     clearTimeout(this.timeout)
   }
 
@@ -471,8 +481,49 @@ export default class extends Controller {
 
   // --- audio -------------------------------------------------------------
 
+  loadAudioEnabled() {
+    try {
+      return window.localStorage.getItem("bento-audio-enabled") === "1"
+    } catch (_) {
+      return false
+    }
+  }
+
+  setAudioEnabledState() {
+    if (this.audioToggleTarget) {
+      this.audioToggleTarget.classList.toggle("active", this.audioEnabled)
+      this.audioToggleTarget.setAttribute("aria-pressed", this.audioEnabled ? "true" : "false")
+      this.audioToggleTarget.title = this.audioEnabled ? "desativar áudio" : "ativar áudio"
+    }
+    if (this.micTarget) this.micTarget.hidden = !this.stt || !this.audioEnabled
+  }
+
+  toggleAudio() {
+    this.audioEnabled = !this.audioEnabled
+    this.cancelRecording()
+    this.setAudioEnabledState()
+    try {
+      window.localStorage.setItem("bento-audio-enabled", this.audioEnabled ? "1" : "0")
+    } catch (_) {
+      return this.audioEnabled
+    }
+    return this.audioEnabled
+  }
+
+  setCallState(active) {
+    if (this.callIndicatorTarget) this.callIndicatorTarget.hidden = !active
+    if (this.micTarget) {
+      this.micTarget.classList.toggle("recording", active)
+      this.micTarget.title = active ? "parar gravação" : "gravar áudio (STT)"
+    }
+  }
+
   async toggleRecording() {
-    if (!this.stt) return
+    if (!this.stt || !this.audioEnabled) return
+    if (this.recordingPending) {
+      this.cancelRecording()
+      return
+    }
     if (this.recorder) {
       this.stopRecording()
       return
@@ -481,37 +532,83 @@ export default class extends Controller {
       if (!this.covert) this.consoleLine("[audio] gravação indisponível neste navegador", "err")
       return
     }
+
+    const generation = ++this.recordingGeneration
+    this.recordingPending = true
     try {
-      this.recordingStream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      if (generation !== this.recordingGeneration) {
+        stream.getTracks().forEach((track) => track.stop())
+        return
+      }
+      this.recordingStream = stream
       const mimeType = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm"].find((type) => window.MediaRecorder.isTypeSupported(type))
-      this.recorder = new window.MediaRecorder(this.recordingStream, mimeType ? { mimeType } : {})
+      this.recorder = new window.MediaRecorder(stream, mimeType ? { mimeType } : {})
       this.recordingChunks = []
       this.recorder.addEventListener("dataavailable", (event) => {
         if (event.data.size) this.recordingChunks.push(event.data)
       })
       this.recorder.addEventListener("stop", () => this.transcribeRecording())
       this.recorder.start()
-      this.micTarget.classList.add("recording")
-      this.micTarget.title = "parar gravação"
-    } catch (_) {
-      this.releaseRecordingStream()
-      if (!this.covert) this.consoleLine("[audio] permissão de microfone indisponível", "err")
+      this.setCallState(true)
+    } catch (error) {
+      if (generation === this.recordingGeneration) {
+        this.cancelRecording()
+        const reason = error?.name === "NotAllowedError" ? "permissão de microfone negada" : "gravação indisponível"
+        if (!this.covert) this.consoleLine(`[audio] ${reason}`, "err")
+      }
+    } finally {
+      if (generation === this.recordingGeneration) this.recordingPending = false
     }
   }
 
   stopRecording() {
-    if (!this.recorder) return
-    this.recorder.stop()
-    this.micTarget.classList.remove("recording")
-    this.micTarget.title = "gravar áudio (STT)"
+    if (!this.recorder) {
+      this.setCallState(false)
+      return
+    }
+    if (this.stoppingRecording) {
+      this.setCallState(false)
+      return
+    }
+    this.stoppingRecording = true
+    try {
+      this.recorder.stop()
+    } catch (_) {
+      this.recorder = null
+      this.recordingChunks = []
+      this.stoppingRecording = false
+      this.releaseRecordingStream()
+    }
+    this.setCallState(false)
+  }
+
+  cancelRecording() {
+    this.recordingGeneration += 1
+    this.recordingPending = false
+    const recorder = this.recorder
+    this.recorder = null
+    this.recordingChunks = []
+    this.stoppingRecording = false
+    if (recorder && recorder.state !== "inactive") {
+      try {
+        recorder.stop()
+      } catch (_) {
+        this.stoppingRecording = false
+      }
+    }
+    this.releaseRecordingStream()
+    this.setCallState(false)
   }
 
   async transcribeRecording() {
     const recorder = this.recorder
     const chunks = this.recordingChunks || []
+    this.stoppingRecording = false
     this.recorder = null
     this.recordingChunks = []
     this.releaseRecordingStream()
+    this.setCallState(false)
     if (!recorder || !chunks.length) return
 
     const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" })
