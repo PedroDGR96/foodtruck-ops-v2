@@ -337,6 +337,130 @@ RSpec.describe "BentoChat", type: :request do
     end
   end
 
+  describe "file sharing tool (/v1/chat/files)" do
+    it "redirects unauthenticated guests to sign in for the list" do
+      get "/v1/chat/files"
+
+      expect(response).to redirect_to(new_user_session_path)
+    end
+
+    it "redirects unauthenticated guests to sign in for an upload" do
+      post "/v1/chat/files", params: { file: fixture_file_upload("relatorio.txt", "text/plain") }
+
+      expect(response).to redirect_to(new_user_session_path)
+    end
+
+    it "redirects unauthenticated guests to sign in for a download" do
+      get "/v1/chat/files/00000000-0000-0000-0000-000000000000/download"
+
+      expect(response).to redirect_to(new_user_session_path)
+    end
+
+    it "lists only the current business's files, newest first" do
+      tenancy do
+        create(:bento_file, business: business, user: owner, name: "relatorio.txt", created_at: 1.hour.ago)
+        create(:bento_file, business: business, user: owner, name: "agenda.txt", created_at: Time.current)
+        other = create(:business)
+        create(:bento_file, business: other, user: nil, name: "segredo.txt")
+      end
+      login_as owner, scope: :user
+
+      get "/v1/chat/files"
+
+      expect(response).to have_http_status(:ok)
+      names = JSON.parse(response.body).map { |row| row["name"] }
+      expect(names).to eq(%w[agenda.txt relatorio.txt])
+      expect(names).not_to include("segredo.txt")
+    end
+
+    it "uploads a multipart file and returns its metadata" do
+      login_as owner, scope: :user
+
+      post "/v1/chat/files",
+           params: { file: fixture_file_upload("relatorio.txt", "text/plain"), note: "faturamento do mês" }
+
+      expect(response).to have_http_status(:ok)
+      payload = JSON.parse(response.body)
+      expect(payload["name"]).to eq("relatorio.txt")
+      expect(payload["byte_size"]).to eq(File.size("spec/fixtures/files/relatorio.txt"))
+
+      file = tenancy { BentoFile.last }
+      expect(file.name).to eq("relatorio.txt")
+      expect(file.note).to eq("faturamento do mês")
+      expect(file.user_id).to eq(owner.id)
+      expect(file.content_type).to eq("text/plain")
+      expect(file.byte_size).to eq(File.size("spec/fixtures/files/relatorio.txt"))
+      expect(file.blob.attached?).to be(true)
+    end
+
+    it "honors an explicit name parameter over the filename" do
+      login_as owner, scope: :user
+
+      post "/v1/chat/files",
+           params: { file: fixture_file_upload("relatorio.txt", "text/plain"), name: "vendas-setembro.txt" }
+
+      expect(response).to have_http_status(:ok)
+      expect(JSON.parse(response.body)["name"]).to eq("vendas-setembro.txt")
+    end
+
+    it "rejects an upload with no file" do
+      login_as owner, scope: :user
+
+      post "/v1/chat/files", params: {}
+
+      expect(response).to have_http_status(:bad_request)
+      expect(tenancy { BentoFile.count }).to eq(0)
+    end
+
+    it "rejects files above the byte limit with 413" do
+      login_as owner, scope: :user
+      allow_any_instance_of(ActionDispatch::Http::UploadedFile)
+        .to receive(:size).and_return(BentoFile::LIMIT_BYTES + 1)
+
+      post "/v1/chat/files", params: { file: fixture_file_upload("relatorio.txt", "text/plain") }
+
+      expect(response).to have_http_status(:payload_too_large)
+      expect(tenancy { BentoFile.count }).to eq(0)
+    end
+
+    it "downloads the stored bytes with the shared name" do
+      tenancy do
+        file = create(:bento_file, business: business, user: owner, name: "relatorio.txt")
+        file.blob.attach(io: StringIO.new("RELATORIO-DE-VENDAS"), filename: "relatorio.txt", content_type: "text/plain")
+        @target = file.id
+      end
+      login_as owner, scope: :user
+
+      get "/v1/chat/files/#{@target}/download"
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to eq("RELATORIO-DE-VENDAS")
+      expect(response.header["Content-Disposition"]).to include("relatorio.txt")
+    end
+
+    it "answers 404 for an unknown file id" do
+      login_as owner, scope: :user
+
+      get "/v1/chat/files/00000000-0000-0000-0000-000000000000/download"
+
+      expect(response).to have_http_status(:not_found)
+    end
+
+    it "answers 404 for another business's file (RLS isolation)" do
+      other = tenancy { create(:business) }
+      other_id = Tenancy.with_business(other) do
+        file = create(:bento_file, business: other, user: nil, name: "segredo.txt")
+        file.blob.attach(io: StringIO.new("X"), filename: "segredo.txt", content_type: "text/plain")
+        file.id
+      end
+      login_as owner, scope: :user
+
+      get "/v1/chat/files/#{other_id}/download"
+
+      expect(response).to have_http_status(:not_found)
+    end
+  end
+
   describe "covert coder mode (per-account)" do
     let(:coder) do
       tenancy do

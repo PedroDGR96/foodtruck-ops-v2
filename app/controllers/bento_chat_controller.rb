@@ -88,6 +88,7 @@ class BentoChatController < ApplicationController
                      BentoSystemBlock.build(recall: recall)
     end
     system_block += "\n\n#{BentoCoderDirective.content}" if covert_mode?
+    system_block += "\n\n#{files_context}"
 
     payload = LmStudio::RequestBuilder.build(
       {
@@ -124,7 +125,66 @@ class BentoChatController < ApplicationController
     send_data wav, type: "audio/wav", disposition: "inline"
   end
 
+  # File-sharing tool for the console: list what was shared with Bento.
+  def files
+    authorize :bento_chat, :files?
+
+    rows = BentoFile.reorder(created_at: :desc, id: :desc)
+                    .limit(50)
+                    .to_a
+
+    render json: rows.map do |file|
+      {
+        id: file.id,
+        name: file.name,
+        content_type: file.content_type,
+        byte_size: file.byte_size
+      }
+    end
+  end
+
+  # Accept a shared file (multipart). Tenancy is handled by the middleware; the
+  # row lands in the current business via the RLS trigger.
+  def upload
+    authorize :bento_chat, :upload?
+
+    uploaded = params[:file]
+    return head(:bad_request) if uploaded.blank?
+
+    if uploaded.respond_to?(:size) && uploaded.size > BentoFile::LIMIT_BYTES
+      return head(:payload_too_large)
+    end
+
+    file = BentoFile.new(business: Current.business, user: current_user,
+                         name: shared_file_name(uploaded), note: params[:note])
+    file.attach_upload!(uploaded)
+    file.save!
+
+    render json: { id: file.id, name: file.name, byte_size: file.byte_size }
+  end
+
+  # Stream a shared file back to the console for download.
+  def download
+    authorize :bento_chat, :download?
+
+    file = BentoFile.find(params[:id])
+    blob = file.blob
+    return head(:not_found) unless blob.attached?
+
+    send_data blob.download, filename: file.name,
+                             type: blob.content_type.presence || "application/octet-stream"
+  end
+
   private
+
+  def files_context
+    template = Rails.root.join("config/bento/files-tool.txt").read(encoding: "UTF-8")
+    template.gsub("<lista>", BentoFilesDigest.call)
+  end
+
+  def shared_file_name(uploaded)
+    params[:name].presence || uploaded.original_filename.to_s
+  end
 
   def json_request?
     request.media_type == "application/json"

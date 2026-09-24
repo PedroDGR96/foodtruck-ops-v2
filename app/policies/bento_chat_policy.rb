@@ -14,4 +14,16 @@ class BentoChatPolicy < ApplicationPolicy
   def speech?
     true
   end
+
+  def files?
+    true
+  end
+
+  def upload?
+    true
+  end
+
+  def download?
+    true
+  end
 end

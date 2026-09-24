@@ -173,6 +173,25 @@ ALTER TABLE ONLY public.audit_logs FORCE ROW LEVEL SECURITY;
 
 
 --
+-- Name: bento_files; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.bento_files (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    business_id uuid NOT NULL,
+    user_id uuid,
+    name character varying NOT NULL,
+    note text,
+    content_type character varying,
+    byte_size bigint,
+    created_at timestamp(6) without time zone NOT NULL,
+    updated_at timestamp(6) without time zone NOT NULL
+);
+
+ALTER TABLE ONLY public.bento_files FORCE ROW LEVEL SECURITY;
+
+
+--
 -- Name: bento_messages; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -344,6 +363,14 @@ ALTER TABLE ONLY public.audit_logs
 
 
 --
+-- Name: bento_files bento_files_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.bento_files
+    ADD CONSTRAINT bento_files_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: bento_messages bento_messages_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -441,6 +468,27 @@ CREATE INDEX index_audit_logs_on_business_id_and_created_at ON public.audit_logs
 
 
 --
+-- Name: index_bento_files_on_business_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_bento_files_on_business_id ON public.bento_files USING btree (business_id);
+
+
+--
+-- Name: index_bento_files_on_business_id_and_created_at; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_bento_files_on_business_id_and_created_at ON public.bento_files USING btree (business_id, created_at);
+
+
+--
+-- Name: index_bento_files_on_user_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_bento_files_on_user_id ON public.bento_files USING btree (user_id);
+
+
+--
 -- Name: index_bento_messages_on_business_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -532,6 +580,13 @@ CREATE TRIGGER audit_logs_set_business_id BEFORE INSERT ON public.audit_logs FOR
 
 
 --
+-- Name: bento_files bento_files_set_business_id; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER bento_files_set_business_id BEFORE INSERT ON public.bento_files FOR EACH ROW EXECUTE FUNCTION public.assign_business_id_from_guc();
+
+
+--
 -- Name: bento_messages bento_messages_set_business_id; Type: TRIGGER; Schema: public; Owner: -
 --
 
@@ -578,6 +633,14 @@ ALTER TABLE ONLY public.bento_messages
 
 
 --
+-- Name: bento_files fk_rails_8d176d32f0; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.bento_files
+    ADD CONSTRAINT fk_rails_8d176d32f0 FOREIGN KEY (business_id) REFERENCES public.businesses(id);
+
+
+--
 -- Name: active_storage_variant_records fk_rails_993965df05; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -610,6 +673,14 @@ ALTER TABLE ONLY public.tokens
 
 
 --
+-- Name: bento_files fk_rails_ecf61777fe; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.bento_files
+    ADD CONSTRAINT fk_rails_ecf61777fe FOREIGN KEY (user_id) REFERENCES public.users(id);
+
+
+--
 -- Name: users fk_rails_ffa8fa13ef; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -622,6 +693,12 @@ ALTER TABLE ONLY public.users
 --
 
 ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: bento_files; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.bento_files ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: bento_messages; Type: ROW SECURITY; Schema: public; Owner: -
@@ -640,6 +717,13 @@ ALTER TABLE public.integration_settings ENABLE ROW LEVEL SECURITY;
 --
 
 CREATE POLICY tenant_isolation ON public.audit_logs USING ((business_id = (current_setting('app.business_id'::text))::uuid)) WITH CHECK ((business_id = (current_setting('app.business_id'::text))::uuid));
+
+
+--
+-- Name: bento_files tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.bento_files USING ((business_id = (current_setting('app.business_id'::text))::uuid)) WITH CHECK ((business_id = (current_setting('app.business_id'::text))::uuid));
 
 
 --
@@ -663,6 +747,7 @@ CREATE POLICY tenant_isolation ON public.integration_settings USING ((business_i
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20260923010000'),
 ('20260923000000'),
 ('20260922000000'),
 ('20260809020000'),
