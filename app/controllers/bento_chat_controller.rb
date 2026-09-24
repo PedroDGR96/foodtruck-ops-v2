@@ -14,6 +14,8 @@ class BentoChatController < ApplicationController
   HISTORY_JSON_LIMIT = 60
   DOWNLOAD_CHUNK_BYTES = 64.kilobytes
   TRANSCRIPTION_LIMIT_BYTES = 10.megabytes
+  CHAT_MODES = %w[smart fast].freeze
+  DEFAULT_CHAT_MODE = "smart"
 
   def show
     authorize :bento_chat, :show?
@@ -66,6 +68,7 @@ class BentoChatController < ApplicationController
 
     return render_unsupported_media_type unless json_request?
 
+    Current.chat_mode = normalized_chat_mode
     text = user_text
     return render(json: { "error" => { "message" => "missing user message" } }, status: :bad_request) if text.blank?
 
@@ -272,6 +275,11 @@ class BentoChatController < ApplicationController
 
   def audio_content_type?
     request.media_type.to_s.start_with?("audio/")
+  end
+
+  def normalized_chat_mode
+    mode = params[:mode].to_s.strip.downcase
+    CHAT_MODES.include?(mode) ? mode : DEFAULT_CHAT_MODE
   end
 
   def render_unsupported_media_type

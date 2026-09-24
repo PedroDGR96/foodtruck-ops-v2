@@ -63,6 +63,9 @@ body {
   caret-color: #00ff66;
 }
 #inp:disabled { opacity: .5; }
+.mode-picker { color: #3fd07f; font-size: 11px; }
+#mode { background: #010603; border: 1px solid #0a3d1f; border-radius: 4px; color: #c8ffd7; font: inherit; font-size: 12px; padding: 3px 5px; }
+#mode:focus-visible { border-color: #00ff66; outline: 0; }
 #attach {
   background: transparent;
   border: 1px solid #0a3d1f;

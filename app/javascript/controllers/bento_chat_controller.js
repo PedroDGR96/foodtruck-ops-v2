@@ -15,13 +15,16 @@ import { Controller } from "@hotwired/stimulus"
 // Assistant replies may carry an `@file:name` / `@fim` block; the client
 // downloads the produced file and clips the block out of display and speech.
 export default class extends Controller {
-  static targets = ["log", "form", "input", "attach", "mic"]
+  static targets = ["log", "form", "input", "attach", "mic", "mode"]
 
   connect() {
     this.host = this.formTarget.dataset.host || "user@bento"
     this.speech = this.formTarget.dataset.speech === "true"
     this.stt = this.formTarget.dataset.stt === "true"
     this.covert = this.formTarget.dataset.covert === "true"
+    this.mode = this.loadMode()
+    this.modeTarget.value = this.mode
+    this.modeHandler = () => this.setMode()
     this.rendered = new Set()
     this.synced = false
     this.pendingImage = null
@@ -46,6 +49,7 @@ export default class extends Controller {
       window.location.href = line.dataset.downloadUrl
     }
     this.logTarget.addEventListener("click", this.downloadHandler)
+    this.modeTarget.addEventListener("change", this.modeHandler)
     this.setAudioState(this.speech ? "som liga ao tocar" : "som off")
     this.scrollBottom()
   }
@@ -56,6 +60,7 @@ export default class extends Controller {
     document.removeEventListener("touchstart", this.unlockHandler)
     document.removeEventListener("keydown", this.unlockHandler)
     this.logTarget.removeEventListener("click", this.downloadHandler)
+    this.modeTarget.removeEventListener("change", this.modeHandler)
     if (this.audioCtx) this.audioCtx.close()
     this.stopRecording()
     clearTimeout(this.timeout)
@@ -80,6 +85,42 @@ export default class extends Controller {
   setAudioState(state) {
     const bar = document.querySelector("#bar .st")
     if (bar) bar.textContent = `── ${state}`
+  }
+
+  loadMode() {
+    let stored = null
+    try {
+      stored = window.localStorage.getItem("bento-chat-mode")
+    } catch (_) {
+      stored = null
+    }
+    if (stored === "smart" || stored === "fast") return stored
+    return this.defaultMode()
+  }
+
+  defaultMode() {
+    if (navigator.userAgentData && typeof navigator.userAgentData.mobile === "boolean" && navigator.userAgentData.mobile) {
+      return "fast"
+    }
+    const userAgent = navigator.userAgent || ""
+    if (/Android|iPhone|iPad|iPod|IEMobile|Opera Mini|Mobile/i.test(userAgent)) return "fast"
+    if (this.touchCapableDevice()) return "fast"
+    return "smart"
+  }
+
+  touchCapableDevice() {
+    if ((navigator.maxTouchPoints || 0) > 0 || "ontouchstart" in window) return true
+    return window.matchMedia && window.matchMedia("(pointer: coarse)").matches
+  }
+
+  setMode() {
+    this.mode = this.modeTarget.value === "fast" ? "fast" : "smart"
+    try {
+      window.localStorage.setItem("bento-chat-mode", this.mode)
+    } catch (_) {
+      return this.mode
+    }
+    return this.mode
   }
 
   send(event) {
@@ -143,6 +184,7 @@ export default class extends Controller {
   completionsBody(text) {
     const body = {
       model: "bento-mvp",
+      mode: this.mode,
       messages: [{ role: "user", content: text }],
       max_tokens: 1600,
       temperature: 0.85

@@ -21,6 +21,11 @@
 
     <form id="line" data-bento-chat-target="form" data-bento-chat-host="<%= @hostname %>" data-bento-chat-speech="<%= @speech_enabled %>" data-bento-chat-stt="<%= @stt_enabled %>" data-bento-chat-covert="<%= @covert %>" data-action="submit->bento-chat#send" autocomplete="off">
       <span class="prompt">$</span>
+      <label class="mode-picker" for="mode">modo</label>
+      <select id="mode" data-bento-chat-target="mode" aria-label="modo de resposta">
+        <option value="smart">Smart</option>
+        <option value="fast">Fast</option>
+      </select>
       <input id="inp" data-bento-chat-target="input" placeholder="_" autofocus
              autocapitalize="off" autocorrect="off" autocomplete="off"
              enterkeyhint="send" spellcheck="false" aria-label="linha de comando">

@@ -2,6 +2,33 @@ require "rails_helper"
 
 RSpec.describe "Bento chat image upload contract" do
   let(:source) { Rails.root.join("app/javascript/controllers/bento_chat_controller.js").read }
+  let(:view) { Rails.root.join("app/views/layouts/console.html.erb").read }
+
+  it "exposes Smart/Fast selection, persists it locally, and sends the selected mode" do
+    expect(view).to include('value="smart">Smart</option>')
+    expect(view).to include('value="fast">Fast</option>')
+    expect(source).to include('window.localStorage.getItem("bento-chat-mode")')
+    expect(source).to include('window.localStorage.setItem("bento-chat-mode", this.mode)')
+    expect(source).to include("mode: this.mode")
+    expect(source).to include('return "smart"')
+  end
+
+  it "defaults mobile-capable clients to Fast and desktop-capable clients to Smart" do
+    expect(source).to include("navigator.userAgentData")
+    expect(source).to include('navigator.userAgentData.mobile) {')
+    expect(source).to include('/Android|iPhone|iPad|iPod|IEMobile|Opera Mini|Mobile/i')
+    expect(source).to include("touchCapableDevice()")
+    expect(source).to include("navigator.maxTouchPoints")
+    expect(source).to include('"ontouchstart" in window')
+    expect(source).to include('window.matchMedia("(pointer: coarse)").matches')
+    expect(source.index("this.touchCapableDevice()")).to be > source.index("navigator.userAgentData")
+    expect(source).to include('return "smart"')
+  end
+
+  it "lets an explicit persisted choice override the device default" do
+    expect(source).to include('if (stored === "smart" || stored === "fast") return stored')
+    expect(source).to include('window.localStorage.setItem("bento-chat-mode", this.mode)')
+  end
 
   it "blocks sends while an image upload is pending" do
     expect(source).to include("this.uploadingImage = true")
