@@ -55,6 +55,31 @@ RSpec.describe "Bento chat image upload contract" do
     expect(source).to include("await this.cameraPreviewTarget.play()")
   end
 
+  it "exposes persistent opt-in audio and call state with explicit cleanup" do
+    expect(view).to include('id="audio-toggle"')
+    expect(view).to include('data-bento-chat-target="callIndicator"')
+    expect(view).to include('data-action="click->bento-chat#toggleAudio"')
+    expect(source).to include('window.localStorage.getItem("bento-audio-enabled")')
+    expect(source).to include('window.localStorage.setItem("bento-audio-enabled", this.audioEnabled ? "1" : "0")')
+    expect(source).to include("if (!this.stt || !this.audioEnabled) return")
+    expect(source).to include("this.setCallState(true)")
+    expect(source).to include("this.cancelRecording()")
+    expect(source).to include("navigator.mediaDevices.getUserMedia({ audio: true })")
+    expect(source).to include('this.pagehideHandler = () => {')
+    expect(source).to include("this.recordingGeneration += 1")
+    expect(source).to include("stream.getTracks().forEach((track) => track.stop())")
+  end
+
+  it "cleans up before persisting audio preference and survives storage failures" do
+    toggle = source[/  toggleAudio\(\) \{\n(.*?)\n  \}\n\n  setCallState/m, 1]
+    expect(toggle.index("this.cancelRecording()")).to be < toggle.index("this.setAudioEnabledState()")
+    expect(toggle.index("this.setAudioEnabledState()")).to be < toggle.index("localStorage.setItem")
+    expect(source).to include("catch (_) {\n      return this.audioEnabled")
+    expect(source).to include("if (this.stoppingRecording)")
+    expect(source).to include("if (!recorder || !chunks.length) return")
+    expect(source).to include("this.recordingGeneration += 1")
+  end
+
   it "blocks sends while an image upload is pending" do
     expect(source).to include("this.uploadingImage = true")
     expect(source).to include("if (this.uploadingImage)")

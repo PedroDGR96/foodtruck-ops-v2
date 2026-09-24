@@ -40,6 +40,11 @@
       <button type="button" id="camera" data-bento-chat-target="camera"
               aria-label="ligar câmera" aria-pressed="false" title="ligar câmera"
               data-action="click->bento-chat#toggleCamera">👁</button>
+      <button type="button" id="audio-toggle" data-bento-chat-target="audioToggle"
+              aria-label="ativar áudio" aria-pressed="false" title="ativar áudio"
+              <%= "hidden" unless @stt_enabled %>
+              data-action="click->bento-chat#toggleAudio">🎙</button>
+      <span class="call-indicator" data-bento-chat-target="callIndicator" hidden>● gravando</span>
       <button type="button" id="mic" data-bento-chat-target="mic"
               aria-label="gravar áudio" title="gravar áudio (STT)"
               <%= "hidden" unless @stt_enabled %>
