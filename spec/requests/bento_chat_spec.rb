@@ -8,9 +8,11 @@ RSpec.describe "BentoChat", type: :request do
 
   around do |example|
     LmStudio::Registry.reset!
+    SpeechToText::Registry.reset!
     example.run
   ensure
     LmStudio::Registry.reset!
+    SpeechToText::Registry.reset!
   end
 
   def tenancy(&block)
@@ -29,6 +31,14 @@ RSpec.describe "BentoChat", type: :request do
     yield
   ensure
     previous.nil? ? ENV.delete("TTS_ENABLED") : ENV["TTS_ENABLED"] = previous
+  end
+
+  def stt_env(value)
+    previous = ENV["STT_ENABLED"]
+    value.nil? ? ENV.delete("STT_ENABLED") : ENV["STT_ENABLED"] = value
+    yield
+  ensure
+    previous.nil? ? ENV.delete("STT_ENABLED") : ENV["STT_ENABLED"] = previous
   end
 
   describe "GET / (stealth console)" do
@@ -126,6 +136,92 @@ RSpec.describe "BentoChat", type: :request do
       get "/"
 
       expect(response.body).to include("data-bento-chat-speech=\"false\"")
+    end
+
+    it "renders the image attachment control for phone and desktop" do
+      login_as owner, scope: :user
+
+      get "/"
+
+      expect(response.body).to include('id="attach"')
+      expect(response.body).to include('aria-label="anexar imagem"')
+      expect(response.body).to include('data-action="click->bento-chat#pickImageToAttach"')
+    end
+  end
+
+  describe "POST /v1/chat/transcribe" do
+    let(:stt) { SpeechToText::MockClient.new }
+
+    before do
+      SpeechToText::Registry.register(:whisper, stt)
+    end
+
+    it "returns transcribed text for a bounded audio body" do
+      login_as owner, scope: :user
+      stt_env("1") do
+        post "/v1/chat/transcribe", params: "audio-bytes", headers: { "CONTENT_TYPE" => "audio/webm" }
+      end
+
+      expect(response).to have_http_status(:ok)
+      expect(JSON.parse(response.body)).to eq("text" => "olá bento")
+      expect(stt.last_audio).to eq("audio-bytes")
+      expect(stt.last_content_type).to eq("audio/webm")
+    end
+
+    it "returns 404 when STT is disabled" do
+      login_as owner, scope: :user
+
+      stt_env(nil) do
+        post "/v1/chat/transcribe", params: "audio-bytes", headers: { "CONTENT_TYPE" => "audio/webm" }
+      end
+
+      expect(response).to have_http_status(:not_found)
+      expect(stt.last_audio).to be_nil
+    end
+
+    it "rejects non-audio content and empty bodies" do
+      login_as owner, scope: :user
+      stt_env("1") do
+        post "/v1/chat/transcribe", params: "not-audio", headers: { "CONTENT_TYPE" => "text/plain" }
+        expect(response).to have_http_status(:unsupported_media_type)
+
+        post "/v1/chat/transcribe", params: "", headers: { "CONTENT_TYPE" => "audio/webm" }
+        expect(response).to have_http_status(:bad_request)
+      end
+    end
+
+    it "returns 413 before calling the daemon for oversized audio" do
+      login_as owner, scope: :user
+      oversized = "x" * (BentoChatController::TRANSCRIPTION_LIMIT_BYTES + 1)
+
+      stt_env("1") do
+        post "/v1/chat/transcribe", params: oversized, headers: { "CONTENT_TYPE" => "audio/webm" }
+      end
+
+      expect(response).to have_http_status(:payload_too_large)
+      expect(stt.last_audio).to be_nil
+    end
+
+    it "requires authentication" do
+      stt_env("1") do
+        post "/v1/chat/transcribe", params: "audio-bytes",
+             headers: { "CONTENT_TYPE" => "audio/webm", "HTTP_ACCEPT" => "application/json" }
+      end
+
+      expect(response).to have_http_status(:unauthorized)
+    end
+
+    it "maps daemon failures to 502 without exposing an exception" do
+      failing = SpeechToText::MockClient.new(status: 503)
+      SpeechToText::Registry.register(:whisper, failing)
+      login_as owner, scope: :user
+
+      stt_env("1") do
+        post "/v1/chat/transcribe", params: "audio-bytes", headers: { "CONTENT_TYPE" => "audio/mp4" }
+      end
+
+      expect(response).to have_http_status(:bad_gateway)
+      expect(JSON.parse(response.body)).to eq("error" => { "message" => "STT upstream error" })
     end
   end
 
@@ -231,6 +327,47 @@ RSpec.describe "BentoChat", type: :request do
       expect(enqueued_jobs.first[:args]).to eq([ "Olá, Pedro! 🌗 Estou de vigia." ])
     end
 
+    it "persists and speaks the first text fallback answer" do
+      tenancy do
+        create(:bento_message, business: business, role: "user", content: "memória anterior")
+      end
+      other_business = create(:business)
+      primary = LmStudio::MockClient.new(status: 502, reply: { "error" => { "message" => "27B concurrency" } })
+      fallback_reply = {
+        "model" => "qwen3.8-9b-distill-uncensored-heretic",
+        "choices" => [ { "message" => { "role" => "assistant", "content" => "Resposta do fallback" } } ]
+      }
+      spare = LmStudio::MockClient.new(reply: fallback_reply)
+      client = LmStudio::FallbackClient.new(
+        primary: primary,
+        spares: [ { model: "qwen3.8-9b-distill-uncensored-heretic", client: spare } ]
+      )
+      LmStudio::Registry.register(:lm_studio, client)
+      login_as owner, scope: :user
+
+      at_env("1") do
+        clear_enqueued_jobs
+        post "/v1/chat/completions",
+             params: { model: "bento-mvp", messages: [ { role: "user", content: "pergunta atual" } ] },
+             as: :json
+      end
+
+      expect(response).to have_http_status(:ok)
+      expect(JSON.parse(response.body)).to eq(fallback_reply)
+      expect(primary.last_payload[:model]).to eq(LmStudio::DEFAULT_MODEL)
+      expect(spare.last_payload["model"]).to eq("qwen3.8-9b-distill-uncensored-heretic")
+      contents = spare.last_payload["messages"].map { |message| message[:content] || message["content"] }
+      expect(contents.first).to include("===== MEMÓRIA")
+      expect(contents).to include("memória anterior")
+      expect(contents).to include("pergunta atual")
+      expect(enqueued_jobs.map { |job| job[:args] }).to include([ "Resposta do fallback" ])
+
+      tenancy do
+        expect(BentoMessage.where(role: "assistant").last.content).to eq("Resposta do fallback")
+      end
+      expect(Tenancy.with_business(other_business) { BentoMessage.count }).to eq(0)
+    end
+
     it "passes upstream errors through and persists no assistant row" do
       tenancy do
         create(:bento_message, business: business, role: "user", user_id: owner.id, content: "pré-existente")
@@ -250,6 +387,196 @@ RSpec.describe "BentoChat", type: :request do
       tenancy do
         expect(BentoMessage.where(role: "assistant")).to be_empty
         expect(BentoMessage.where(role: "user").count).to eq(2)
+      end
+    end
+
+    it "passes a non-Hash upstream body through as plain text" do
+      mock = LmStudio::MockClient.new(reply: "engines says: later", status: 200)
+      LmStudio::Registry.register(:lm_studio, mock)
+      login_as owner, scope: :user
+
+      post "/v1/chat/completions",
+           params: { model: "bento-mvp", messages: [ { role: "user", content: "oi" } ] },
+           as: :json
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to eq("engines says: later")
+      expect(response.media_type).to eq("text/plain")
+    end
+
+    it "reports 422 when persisting the user row fails, without a 500" do
+      mock = LmStudio::MockClient.new
+      LmStudio::Registry.register(:lm_studio, mock)
+      invalid = tenancy { BentoMessage.new }
+      allow_any_instance_of(BentoMessage).to receive(:save!).and_raise(ActiveRecord::RecordInvalid.new(invalid))
+      login_as owner, scope: :user
+
+      post "/v1/chat/completions",
+           params: { model: "bento-mvp", messages: [ { role: "user", content: "oi" } ] },
+           as: :json
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(JSON.parse(response.body)).to have_key("error")
+    end
+
+    describe "vision (image_id)" do
+      def attach_image(name: "foto.png")
+        @image_bytes = [ 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02, 0x03 ].pack("C*")
+        tenancy do
+          file = create(:bento_file, business: business, user: owner, name: name, content_type: "image/png")
+          file.blob.attach(io: StringIO.new(@image_bytes), filename: name, content_type: "image/png")
+          file.id
+        end
+      end
+
+      it "sends a multimodal payload to the engine and stores the text marker" do
+        mock = LmStudio::MockClient.new
+        LmStudio::Registry.register(:lm_studio, mock)
+        image_id = attach_image
+        login_as owner, scope: :user
+
+        post "/v1/chat/completions",
+             params: { model: "qwen3.8-9b-distill-uncensored-heretic",
+                       messages: [ { role: "user", content: "o que está na foto?" } ],
+                       image_id: image_id },
+             as: :json
+
+        expect(response).to have_http_status(:ok)
+
+         payload = mock.last_payload
+         expect(payload[:model]).to eq(LmStudio::DEFAULT_MODEL)
+         last_message = payload[:messages].last
+
+        expect(last_message["role"]).to eq("user")
+        expect(last_message["content"]).to eq([
+          { type: "text", text: "o que está na foto?" },
+          { type: "image_url",
+            image_url: { url: "data:image/png;base64,#{Base64.strict_encode64(@image_bytes)}" } }
+        ])
+
+        tenancy do
+          row = BentoMessage.where(role: "user").order(:created_at).last
+          expect(row.content).to eq("[imagem: foto.png]\no que está na foto?")
+        end
+      end
+
+      it "answers 404 for an unknown or non-image image_id, persisting nothing" do
+        mock = LmStudio::MockClient.new
+        LmStudio::Registry.register(:lm_studio, mock)
+        text_file_id = attach_image.then do
+          tenancy { create(:bento_file, business: business, user: owner, name: "nota.txt", content_type: "text/plain").id }
+        end
+        login_as owner, scope: :user
+
+        [ "00000000-0000-0000-0000-000000000000", text_file_id ].each do |id|
+          post "/v1/chat/completions",
+               params: { model: "bento-mvp",
+                         messages: [ { role: "user", content: "oi" } ],
+                         image_id: id },
+               as: :json
+
+          expect(response).to have_http_status(:not_found)
+          expect(JSON.parse(response.body)).to eq({ "error" => { "message" => "imagem não encontrada" } })
+        end
+
+        tenancy { expect(BentoMessage.where(role: "user")).to be_empty }
+      end
+
+      it "denies an image_id belonging to another business" do
+        other_business = create(:business)
+        bytes = [ 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02, 0x03 ].pack("C*")
+        other_image_id = Tenancy.with_business(other_business) do
+          file = create(:bento_file, business: other_business, user: nil, name: "outro.png", content_type: "image/png")
+          file.blob.attach(io: StringIO.new(bytes), filename: "outro.png", content_type: "image/png")
+          file.id
+        end
+        login_as owner, scope: :user
+
+        post "/v1/chat/completions",
+             params: { model: "bento-mvp",
+                       messages: [ { role: "user", content: "não exponha esta imagem" } ],
+                       image_id: other_image_id },
+             as: :json
+
+        expect(response).to have_http_status(:not_found)
+        expect(JSON.parse(response.body)).to eq({ "error" => { "message" => "imagem não encontrada" } })
+        expect(tenancy { BentoMessage.where(role: "user").to_a }).to be_empty
+      end
+
+      it "rejects images above the vision cap with 413" do
+        mock = LmStudio::MockClient.new
+
+        LmStudio::Registry.register(:lm_studio, mock)
+        image_id = attach_image
+        tenancy { BentoFile.find(image_id).update_column(:byte_size, BentoFile::VISION_MAX_BYTES + 1) }
+        login_as owner, scope: :user
+
+        post "/v1/chat/completions",
+             params: { model: "bento-mvp",
+                       messages: [ { role: "user", content: "oi" } ],
+                       image_id: image_id },
+             as: :json
+
+        expect(response).to have_http_status(:payload_too_large)
+        tenancy { expect(BentoMessage.where(role: "user")).to be_empty }
+      end
+
+      it "answers 404 when an image row has no attached blob, persisting nothing" do
+        mock = LmStudio::MockClient.new
+        LmStudio::Registry.register(:lm_studio, mock)
+        image_id = tenancy { create(:bento_file, business: business, user: owner, name: "sem-blob.png", content_type: "image/png").id }
+        login_as owner, scope: :user
+
+        post "/v1/chat/completions",
+             params: { model: "bento-mvp",
+                       messages: [ { role: "user", content: "oi" } ],
+                       image_id: image_id },
+             as: :json
+
+        expect(response).to have_http_status(:not_found)
+        expect(JSON.parse(response.body)).to eq({ "error" => { "message" => "imagem indisponível" } })
+        tenancy { expect(BentoMessage.where(role: "user")).to be_empty }
+      end
+
+      it "answers 404 when the stored bytes fail checksum verification" do
+        mock = LmStudio::MockClient.new
+        LmStudio::Registry.register(:lm_studio, mock)
+        expect(mock).not_to receive(:chat)
+        image_id = attach_image
+        tenancy do
+          blob = BentoFile.find(image_id).blob.blob
+          File.binwrite(blob.service.path_for(blob.key), "corrupted image bytes")
+        end
+        login_as owner, scope: :user
+
+        post "/v1/chat/completions",
+             params: { model: "bento-mvp",
+                       messages: [ { role: "user", content: "leia a foto" } ],
+                       image_id: image_id },
+             as: :json
+
+        expect(response).to have_http_status(:not_found)
+        expect(JSON.parse(response.body)).to eq({ "error" => { "message" => "imagem indisponível no disco" } })
+      end
+
+      it "answers 404 when the stored bytes are gone from disk, not 500" do
+        mock = LmStudio::MockClient.new
+        LmStudio::Registry.register(:lm_studio, mock)
+        image_id = attach_image
+        tenancy do
+          blob = BentoFile.find(image_id).blob
+          blob.service.delete(blob.key)
+        end
+        login_as owner, scope: :user
+
+        post "/v1/chat/completions",
+             params: { model: "bento-mvp",
+                       messages: [ { role: "user", content: "oi" } ],
+                       image_id: image_id },
+             as: :json
+
+        expect(response).to have_http_status(:not_found)
+        expect(JSON.parse(response.body)).to eq({ "error" => { "message" => "imagem indisponível no disco" } })
       end
     end
   end
@@ -423,12 +750,35 @@ RSpec.describe "BentoChat", type: :request do
       expect(tenancy { BentoFile.count }).to eq(0)
     end
 
-    it "downloads the stored bytes with the shared name" do
+    it "rejects a disallowed content type with 415" do
+      login_as owner, scope: :user
+
+      post "/v1/chat/files",
+           params: { file: fixture_file_upload("relatorio.txt", "application/x-msdownload") }
+
+      expect(response).to have_http_status(:unsupported_media_type)
+      expect(tenancy { BentoFile.count }).to eq(0)
+    end
+
+    it "rejects a name longer than 255 characters with 422" do
+      login_as owner, scope: :user
+
+      post "/v1/chat/files",
+           params: { file: fixture_file_upload("relatorio.txt", "text/plain"),
+                     name: "x" * (BentoFile::NAME_LIMIT + 1) }
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(JSON.parse(response.body)).to have_key("error")
+      expect(tenancy { BentoFile.count }).to eq(0)
+    end
+
+    it "streams the stored bytes with the shared name" do
       tenancy do
         file = create(:bento_file, business: business, user: owner, name: "relatorio.txt")
         file.blob.attach(io: StringIO.new("RELATORIO-DE-VENDAS"), filename: "relatorio.txt", content_type: "text/plain")
         @target = file.id
       end
+      expect_any_instance_of(ActiveStorage::Blob).not_to receive(:download)
       login_as owner, scope: :user
 
       get "/v1/chat/files/#{@target}/download"
@@ -522,6 +872,8 @@ RSpec.describe "BentoChat", type: :request do
                                content: "ontem pedi resumo do deploy", created_at: 2.hours.ago)
         create(:bento_message, business: business, role: "assistant",
                                content: "resposta de ontem", created_at: 1.hour.ago)
+        create(:bento_long_term_memory, business: business, period: Date.new(2025, 12, 31),
+                                       summary: "arquivo de longo prazo")
       end
       mock = LmStudio::MockClient.new
       LmStudio::Registry.register(:lm_studio, mock)
@@ -545,6 +897,8 @@ RSpec.describe "BentoChat", type: :request do
       # Memory is still reachable through the archive digest.
       expect(system).to include("===== ARQUIVO — sessões anteriores =====")
       expect(system).to include("EU: ontem pedi resumo do deploy")
+      expect(system).to include("===== ARQUIVO DE LONGO PRAZO — memória compreendida =====")
+      expect(system).to include("arquivo de longo prazo")
     end
   end
 end

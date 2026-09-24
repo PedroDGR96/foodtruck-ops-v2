@@ -19,7 +19,20 @@ RSpec.describe BentoSystemBlock do
     expect(without_recall).not_to include(BentoSystemBlock::RECALL_SEPARATOR)
   end
 
-  it "supports explicit soul and memory content" do
+  it "splices recent long-term summaries after recall" do
+    business = create(:business)
+    Tenancy.with_business(business) do
+      create(:bento_long_term_memory, business: business, period: Date.new(2024, 1, 31), summary: "resumo compacto")
+    end
+
+    block = Tenancy.with_business(business) { described_class.build(recall: "recente") }
+
+    expect(block).to include(BentoSystemBlock::LONG_TERM_SEPARATOR)
+    expect(block).to include("resumo compacto")
+    expect(block.index("SESSÕES ANTERIORES")).to be < block.index("ARQUIVO DE LONGO PRAZO")
+  end
+
+  it "keeps the explicit soul and memory contract" do
     block = BentoSystemBlock.build(soul: "alma", memory: "memória")
 
     expect(block).to eq("alma\n\n===== MEMÓRIA — o que nós somos =====\nmemória")

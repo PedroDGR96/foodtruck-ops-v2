@@ -12,8 +12,12 @@ RSpec.describe LmStudio::Base do
     expect(LmStudio::DEFAULT_TIMEOUT).to eq(900)
   end
 
-  it "succeeds only on a 200 response" do
+  it "accepts any 2xx as success and nothing else" do
     expect(LmStudio::Response.new(200, {})).to be_success
+    expect(LmStudio::Response.new(201, {})).to be_success
+    expect(LmStudio::Response.new(204, {})).to be_success
+    expect(LmStudio::Response.new(300, {})).not_to be_success
+    expect(LmStudio::Response.new(401, {})).not_to be_success
     expect(LmStudio::Response.new(502, {})).not_to be_success
     expect(LmStudio::Response.new(502, {})).to have_attributes(status: 502, body: {})
   end

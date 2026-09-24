@@ -15,6 +15,10 @@ class BentoChatPolicy < ApplicationPolicy
     true
   end
 
+  def transcribe?
+    true
+  end
+
   def files?
     true
   end

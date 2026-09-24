@@ -19,6 +19,7 @@ require "action_cable/engine"
 Bundler.require(*Rails.groups)
 
 require_relative "../app/middleware/tenant_middleware"
+require_relative "../app/middleware/request_body_limiter"
 
 module App
   class Application < Rails::Application
@@ -39,6 +40,13 @@ module App
     # touch records when a blob file is touched, so skip that preload.
     config.active_storage.touch_attachment_records = false
     config.middleware.insert_after Warden::Manager, TenantMiddleware
+    config.middleware.insert 0, RequestBodyLimiter,
+                            limit: -> { BentoFile::LIMIT_BYTES },
+                            limits: {
+                              "/v1/chat/files" => -> { BentoFile::LIMIT_BYTES },
+                              "/v1/chat/transcribe" => -> { BentoChatController::TRANSCRIPTION_LIMIT_BYTES }
+                            },
+                            paths: [ "/v1/chat/files", "/v1/chat/transcribe" ]
 
     # The application is fully Brazilian Portuguese: default locale, all
     # user-facing strings, money (BRL) and date/time formats.

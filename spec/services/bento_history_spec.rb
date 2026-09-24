@@ -50,6 +50,24 @@ RSpec.describe BentoHistory do
     expect(history.map { |entry| entry[:content] }).to eq([ "conteúdo real" ])
   end
 
+  it "does not let blank rows consume the window" do
+    now = Time.current
+    Tenancy.with_business(business) do
+      25.times do |i|
+        blank = make_message("user", "cheia", now - (40 - i).minutes)
+        blank.update_column(:content, i.even? ? " " : "")
+      end
+      20.times do |i|
+        make_message("user", "real #{i}", now - (20 - i).minutes)
+      end
+    end
+
+    history = Tenancy.with_business(business) { BentoHistory.call }
+
+    expect(history.length).to eq(20)
+    expect(history.map { |entry| entry[:content] }).to all(start_with("real "))
+  end
+
   it "excludes a given message id from the window" do
     now = Time.current
     excluded = Tenancy.with_business(business) do

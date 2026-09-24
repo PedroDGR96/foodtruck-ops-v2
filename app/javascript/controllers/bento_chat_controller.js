@@ -15,14 +15,16 @@ import { Controller } from "@hotwired/stimulus"
 // Assistant replies may carry an `@file:name` / `@fim` block; the client
 // downloads the produced file and clips the block out of display and speech.
 export default class extends Controller {
-  static targets = ["log", "form", "input"]
+  static targets = ["log", "form", "input", "attach", "mic"]
 
   connect() {
     this.host = this.formTarget.dataset.host || "user@bento"
     this.speech = this.formTarget.dataset.speech === "true"
+    this.stt = this.formTarget.dataset.stt === "true"
     this.covert = this.formTarget.dataset.covert === "true"
     this.rendered = new Set()
     this.synced = false
+    this.pendingImage = null
     this.logTarget.querySelectorAll(".ln[data-bento-id]")
       .forEach((el) => this.rendered.add(el.dataset.bentoId))
     this.attempts = 0
@@ -55,6 +57,7 @@ export default class extends Controller {
     document.removeEventListener("keydown", this.unlockHandler)
     this.logTarget.removeEventListener("click", this.downloadHandler)
     if (this.audioCtx) this.audioCtx.close()
+    this.stopRecording()
     clearTimeout(this.timeout)
   }
 
@@ -81,6 +84,10 @@ export default class extends Controller {
 
   send(event) {
     event.preventDefault()
+    if (this.uploadingImage) {
+      if (!this.covert) this.consoleLine("[worker] aguarde o envio da imagem", "dim")
+      return
+    }
     const raw = this.inputTarget.value
     const text = raw.trim()
     if (!text || this.inputTarget.disabled) return
@@ -105,12 +112,7 @@ export default class extends Controller {
     fetch("/v1/chat/completions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: "bento-mvp",
-        messages: [{ role: "user", content: text }],
-        max_tokens: 1600,
-        temperature: 0.85
-      })
+      body: JSON.stringify(this.completionsBody(text))
     })
       .then(async (response) => {
         if (!response.ok) {
@@ -121,6 +123,7 @@ export default class extends Controller {
           }
           return
         }
+        this.clearPendingImage()
         this.reconcile()
       })
       .catch(() => {
@@ -133,6 +136,22 @@ export default class extends Controller {
         this.inputTarget.disabled = false
         this.inputTarget.focus()
       })
+  }
+
+  // Request body for the completion POST; an attached image travels as an
+  // image_id the server resolves into the multimodal payload.
+  completionsBody(text) {
+    const body = {
+      model: "bento-mvp",
+      messages: [{ role: "user", content: text }],
+      max_tokens: 1600,
+      temperature: 0.85
+    }
+    const pending = this.pendingImage
+    if (pending) {
+      body.image_id = pending.id
+    }
+    return body
   }
 
   runCommand(text) {
@@ -150,6 +169,106 @@ export default class extends Controller {
       default:
         this.consoleLine(`comando desconhecido: ${command}`, "err")
     }
+  }
+
+  // --- vision (📎) -------------------------------------------------------
+
+  pickImageToAttach() {
+    const picker = document.createElement("input")
+    picker.type = "file"
+    picker.accept = "image/*"
+    picker.style.display = "none"
+    picker.addEventListener("change", () => {
+      const file = picker.files && picker.files[0]
+      picker.remove()
+      if (file) this.attachImage(file)
+    })
+    document.body.appendChild(picker)
+    picker.click()
+  }
+
+  finishImageUpload() {
+    this.uploadingImage = false
+    this.inputTarget.disabled = false
+    this.inputTarget.focus()
+  }
+
+  clearPendingImage() {
+    this.pendingImage = null
+    const btn = this.attachTarget
+    if (btn) btn.classList.remove("has-image")
+  }
+
+  attachImage(file) {
+    if (this.uploadingImage) return
+    this.uploadingImage = true
+    this.inputTarget.disabled = true
+    this.downscaleImage(file).then((downscaled) => {
+      if (!downscaled) {
+        if (!this.covert) this.consoleLine("não foi possível ler a imagem", "err")
+        this.finishImageUpload()
+        return
+      }
+      if (!this.covert) this.consoleLine("[worker] anexando imagem…")
+      const form = new FormData()
+      form.append("file", downscaled.blob, downscaled.name)
+      form.append("name", downscaled.name)
+      const csrf = document.querySelector('meta[name="csrf-token"]')?.content || ""
+      fetch("/v1/chat/files", {
+        method: "POST",
+        headers: { "X-CSRF-Token": csrf },
+        body: form
+      })
+        .then(async (response) => {
+          const payload = await response.json().catch(() => null)
+          if (!response.ok) {
+            if (!this.covert) this.consoleLine(`erro ao anexar imagem (HTTP ${response.status})`, "err")
+            this.finishImageUpload()
+            return
+          }
+          this.pendingImage = { id: payload.id, name: payload.name }
+          const btn = this.attachTarget
+          if (btn) btn.classList.add("has-image")
+          if (!this.covert) this.consoleLine(`imagem anexada: ${payload.name} — digite e Enter para enviar`)
+          this.finishImageUpload()
+        })
+        .catch(() => {
+          if (!this.covert) this.consoleLine("erro ao anexar imagem (sem conexão)", "err")
+          this.finishImageUpload()
+        })
+    })
+  }
+
+  // Client-side downscale, mirroring the road page: cap the longest side at
+  // 1280px and re-encode as JPEG so a phone photo fits the 2MB vision cap.
+  downscaleImage(file) {
+    return new Promise((resolve) => {
+      const reader = new FileReader()
+      reader.onerror = () => resolve(null)
+      reader.onload = () => {
+        const img = new Image()
+        img.onerror = () => resolve(null)
+        img.onload = () => {
+          const MAX = 1280
+          const scale = Math.min(1, MAX / Math.max(img.width, img.height))
+          const width = Math.max(1, Math.round(img.width * scale))
+          const height = Math.max(1, Math.round(img.height * scale))
+          const canvas = document.createElement("canvas")
+          canvas.width = width
+          canvas.height = height
+          canvas.getContext("2d").drawImage(img, 0, 0, width, height)
+          canvas.toBlob((blob) => {
+            if (!blob) {
+              resolve(null)
+              return
+            }
+            resolve({ blob, name: file.name.replace(/\.[^.]+$/, "") + ".jpg" })
+          }, "image/jpeg", 0.85)
+        }
+        img.src = reader.result
+      }
+      reader.readAsDataURL(file)
+    })
   }
 
   // --- file sharing tool -------------------------------------------------
@@ -216,6 +335,82 @@ export default class extends Controller {
   }
 
   // --- audio -------------------------------------------------------------
+
+  async toggleRecording() {
+    if (!this.stt) return
+    if (this.recorder) {
+      this.stopRecording()
+      return
+    }
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+      if (!this.covert) this.consoleLine("[audio] gravação indisponível neste navegador", "err")
+      return
+    }
+    try {
+      this.recordingStream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const mimeType = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm"].find((type) => window.MediaRecorder.isTypeSupported(type))
+      this.recorder = new window.MediaRecorder(this.recordingStream, mimeType ? { mimeType } : {})
+      this.recordingChunks = []
+      this.recorder.addEventListener("dataavailable", (event) => {
+        if (event.data.size) this.recordingChunks.push(event.data)
+      })
+      this.recorder.addEventListener("stop", () => this.transcribeRecording())
+      this.recorder.start()
+      this.micTarget.classList.add("recording")
+      this.micTarget.title = "parar gravação"
+    } catch (_) {
+      this.releaseRecordingStream()
+      if (!this.covert) this.consoleLine("[audio] permissão de microfone indisponível", "err")
+    }
+  }
+
+  stopRecording() {
+    if (!this.recorder) return
+    this.recorder.stop()
+    this.micTarget.classList.remove("recording")
+    this.micTarget.title = "gravar áudio (STT)"
+  }
+
+  async transcribeRecording() {
+    const recorder = this.recorder
+    const chunks = this.recordingChunks || []
+    this.recorder = null
+    this.recordingChunks = []
+    this.releaseRecordingStream()
+    if (!recorder || !chunks.length) return
+
+    const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" })
+    const csrf = document.querySelector('meta[name="csrf-token"]')?.content || ""
+    try {
+      const response = await fetch("/v1/chat/transcribe", {
+        method: "POST",
+        headers: { "Content-Type": blob.type, "X-CSRF-Token": csrf },
+        body: blob
+      })
+      const payload = await response.json().catch(() => null)
+      if (!response.ok) {
+        if (!this.covert) this.consoleLine(`[audio] erro de transcrição (HTTP ${response.status})`, "err")
+        return
+      }
+      const text = String(payload?.text || "").trim()
+      if (!text) {
+        if (!this.covert) this.consoleLine("[audio] transcrição vazia", "err")
+        return
+      }
+      const current = this.inputTarget.value.trim()
+      this.inputTarget.value = current ? `${current} ${text}` : text
+      this.inputTarget.focus()
+    } catch (_) {
+      if (!this.covert) this.consoleLine("[audio] erro de transcrição (sem conexão)", "err")
+    }
+  }
+
+  releaseRecordingStream() {
+    if (this.recordingStream) {
+      this.recordingStream.getTracks().forEach((track) => track.stop())
+      this.recordingStream = null
+    }
+  }
 
   verifyAudio() {
     this.speak("Olá, eu sou o Bento. Se você ouviu esta frase, o som está funcionando.", { prompt: "/som" })

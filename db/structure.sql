@@ -192,6 +192,36 @@ ALTER TABLE ONLY public.bento_files FORCE ROW LEVEL SECURITY;
 
 
 --
+-- Name: bento_long_term_memories; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.bento_long_term_memories (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    business_id uuid NOT NULL,
+    period date NOT NULL,
+    summary text NOT NULL,
+    body text NOT NULL,
+    pruned_through timestamp(6) without time zone NOT NULL,
+    created_at timestamp(6) without time zone NOT NULL,
+    updated_at timestamp(6) without time zone NOT NULL
+);
+
+ALTER TABLE ONLY public.bento_long_term_memories FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: bento_message_sync_sequence; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.bento_message_sync_sequence
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
 -- Name: bento_messages; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -204,10 +234,43 @@ CREATE TABLE public.bento_messages (
     reasoning_content text,
     model character varying,
     created_at timestamp(6) without time zone NOT NULL,
-    updated_at timestamp(6) without time zone NOT NULL
+    updated_at timestamp(6) without time zone NOT NULL,
+    sync_sequence bigint DEFAULT nextval('public.bento_message_sync_sequence'::regclass) NOT NULL
 );
 
 ALTER TABLE ONLY public.bento_messages FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: bento_sync_states; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.bento_sync_states (
+    id bigint NOT NULL,
+    key character varying NOT NULL,
+    value character varying NOT NULL,
+    created_at timestamp(6) without time zone NOT NULL,
+    updated_at timestamp(6) without time zone NOT NULL
+);
+
+
+--
+-- Name: bento_sync_states_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.bento_sync_states_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: bento_sync_states_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.bento_sync_states_id_seq OWNED BY public.bento_sync_states.id;
 
 
 --
@@ -323,6 +386,13 @@ ALTER TABLE ONLY public.active_storage_variant_records ALTER COLUMN id SET DEFAU
 
 
 --
+-- Name: bento_sync_states id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.bento_sync_states ALTER COLUMN id SET DEFAULT nextval('public.bento_sync_states_id_seq'::regclass);
+
+
+--
 -- Name: active_storage_attachments active_storage_attachments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -371,11 +441,27 @@ ALTER TABLE ONLY public.bento_files
 
 
 --
+-- Name: bento_long_term_memories bento_long_term_memories_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.bento_long_term_memories
+    ADD CONSTRAINT bento_long_term_memories_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: bento_messages bento_messages_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY public.bento_messages
     ADD CONSTRAINT bento_messages_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: bento_sync_states bento_sync_states_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.bento_sync_states
+    ADD CONSTRAINT bento_sync_states_pkey PRIMARY KEY (id);
 
 
 --
@@ -489,6 +575,20 @@ CREATE INDEX index_bento_files_on_user_id ON public.bento_files USING btree (use
 
 
 --
+-- Name: index_bento_long_term_memories_on_business_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_bento_long_term_memories_on_business_id ON public.bento_long_term_memories USING btree (business_id);
+
+
+--
+-- Name: index_bento_long_term_memories_on_business_id_and_period; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX index_bento_long_term_memories_on_business_id_and_period ON public.bento_long_term_memories USING btree (business_id, period);
+
+
+--
 -- Name: index_bento_messages_on_business_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -503,10 +603,24 @@ CREATE INDEX index_bento_messages_on_business_id_and_created_at ON public.bento_
 
 
 --
+-- Name: index_bento_messages_on_created_at_and_sync_sequence; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_bento_messages_on_created_at_and_sync_sequence ON public.bento_messages USING btree (created_at, sync_sequence);
+
+
+--
 -- Name: index_bento_messages_on_user_id; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX index_bento_messages_on_user_id ON public.bento_messages USING btree (user_id);
+
+
+--
+-- Name: index_bento_sync_states_on_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX index_bento_sync_states_on_key ON public.bento_sync_states USING btree (key);
 
 
 --
@@ -584,6 +698,13 @@ CREATE TRIGGER audit_logs_set_business_id BEFORE INSERT ON public.audit_logs FOR
 --
 
 CREATE TRIGGER bento_files_set_business_id BEFORE INSERT ON public.bento_files FOR EACH ROW EXECUTE FUNCTION public.assign_business_id_from_guc();
+
+
+--
+-- Name: bento_long_term_memories bento_long_term_memories_set_business_id; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER bento_long_term_memories_set_business_id BEFORE INSERT ON public.bento_long_term_memories FOR EACH ROW EXECUTE FUNCTION public.assign_business_id_from_guc();
 
 
 --
@@ -673,6 +794,14 @@ ALTER TABLE ONLY public.tokens
 
 
 --
+-- Name: bento_long_term_memories fk_rails_d471a1791e; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.bento_long_term_memories
+    ADD CONSTRAINT fk_rails_d471a1791e FOREIGN KEY (business_id) REFERENCES public.businesses(id);
+
+
+--
 -- Name: bento_files fk_rails_ecf61777fe; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -701,6 +830,12 @@ ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.bento_files ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: bento_long_term_memories; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.bento_long_term_memories ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: bento_messages; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -727,6 +862,13 @@ CREATE POLICY tenant_isolation ON public.bento_files USING ((business_id = (curr
 
 
 --
+-- Name: bento_long_term_memories tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.bento_long_term_memories USING ((business_id = (current_setting('app.business_id'::text))::uuid)) WITH CHECK ((business_id = (current_setting('app.business_id'::text))::uuid));
+
+
+--
 -- Name: bento_messages tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
@@ -748,6 +890,10 @@ SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
 ('20260924010000'),
+('20260924000003'),
+('20260924000002'),
+('20260924000001'),
+('20260924000000'),
 ('20260923010000'),
 ('20260923000000'),
 ('20260922000000'),

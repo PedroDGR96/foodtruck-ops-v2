@@ -19,11 +19,18 @@
       <%= yield %>
     </div>
 
-    <form id="line" data-bento-chat-target="form" data-bento-chat-host="<%= @hostname %>" data-bento-chat-speech="<%= @speech_enabled %>" data-bento-chat-covert="<%= @covert %>" data-action="submit->bento-chat#send" autocomplete="off">
+    <form id="line" data-bento-chat-target="form" data-bento-chat-host="<%= @hostname %>" data-bento-chat-speech="<%= @speech_enabled %>" data-bento-chat-stt="<%= @stt_enabled %>" data-bento-chat-covert="<%= @covert %>" data-action="submit->bento-chat#send" autocomplete="off">
       <span class="prompt">$</span>
       <input id="inp" data-bento-chat-target="input" placeholder="_" autofocus
              autocapitalize="off" autocorrect="off" autocomplete="off"
              enterkeyhint="send" spellcheck="false" aria-label="linha de comando">
+      <button type="button" id="attach" data-bento-chat-target="attach"
+              aria-label="anexar imagem" title="anexar imagem (visão)"
+              data-action="click->bento-chat#pickImageToAttach">📎</button>
+      <button type="button" id="mic" data-bento-chat-target="mic"
+              aria-label="gravar áudio" title="gravar áudio (STT)"
+              <%= "hidden" unless @stt_enabled %>
+              data-action="click->bento-chat#toggleRecording">🎤</button>
     </form>
   </body>
 </html>

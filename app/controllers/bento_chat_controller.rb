@@ -7,17 +7,20 @@ class BentoChatController < ApplicationController
   # 415, so a form-encoded cross-site POST can never reach the engine. A token
   # check keyed off the console layout's csrf_meta_tags would be the stricter
   # alternative; the 415 gate is kept so curl/daemon clients stay uncomplicated.
-  skip_before_action :verify_authenticity_token, only: :create
+  skip_before_action :verify_authenticity_token, only: %i[create transcribe]
 
   HISTORY_RENDER_LIMIT = 50
   HISTORY_FETCH_LIMIT = 250
   HISTORY_JSON_LIMIT = 60
+  DOWNLOAD_CHUNK_BYTES = 64.kilobytes
+  TRANSCRIPTION_LIMIT_BYTES = 10.megabytes
 
   def show
     authorize :bento_chat, :show?
 
     @theme = current_theme
     @speech_enabled = speech_enabled?
+    @stt_enabled = SpeechToText::Registry.enabled?
     @hostname = console_hostname
     @session = console_session
     @covert = covert_mode?
@@ -53,15 +56,9 @@ class BentoChatController < ApplicationController
                        .limit(HISTORY_JSON_LIMIT)
                        .to_a
                        .reverse
+                       .map { |message| { id: message.id, role: message.role, content: message.content, reasoning_content: message.reasoning_content } }
 
-    render json: rows.map do |message|
-      {
-        id: message.id,
-        role: message.role,
-        content: message.content,
-        reasoning_content: message.reasoning_content
-      }
-    end
+    render json: rows
   end
 
   def create
@@ -72,8 +69,15 @@ class BentoChatController < ApplicationController
     text = user_text
     return render(json: { "error" => { "message" => "missing user message" } }, status: :bad_request) if text.blank?
 
+    image = resolve_uploaded_image
+    return if performed?
+
     # Persist the user message first so recall stays durable if the engine dies.
-    user_message = BentoMessage.create!(business: Current.business, user: current_user, role: "user", content: text)
+    # An attached image keeps the row text-only (marker prefix) so
+    # recall/history/digest keep working; the full image travels only in the
+    # engine payload.
+    content_to_store = image ? "[imagem: #{image.name}]\n#{text}" : text
+    user_message = BentoMessage.create!(business: Current.business, user: current_user, role: "user", content: content_to_store)
 
     # Bounded window: the last 20 verbatim user/assistant rows (oldest first),
     # excluding the row we just saved, then the current user message last.
@@ -82,18 +86,20 @@ class BentoChatController < ApplicationController
     history = covert_mode? ? [] : BentoHistory.call(excluding_id: user_message.id)
 
     recall = BentoRecall.call
+    long_term = BentoLongTermMemory.recent_summary if covert_mode? && Current.business_id
     system_block = if covert_mode?
-                     BentoCoderSystem.build(recall: recall)
+                     BentoCoderSystem.build(recall: recall, long_term: long_term)
     else
                      BentoSystemBlock.build(recall: recall)
     end
+
     system_block += "\n\n#{BentoCoderDirective.content}" if covert_mode?
     system_block += "\n\n#{files_context}"
 
     payload = LmStudio::RequestBuilder.build(
       {
-        model: params[:model].presence || "bento-mvp",
-        messages: history + [ { "role" => "user", "content" => text } ],
+        model: image ? LmStudio::DEFAULT_MODEL : (params[:model].presence || "bento-mvp"),
+        messages: history + [ { "role" => "user", "content" => engine_input(image, text) } ],
         max_tokens: params[:max_tokens],
         temperature: params[:temperature]
       },
@@ -108,9 +114,34 @@ class BentoChatController < ApplicationController
     end
 
     render_upstream(reply)
+  rescue ActiveRecord::RecordInvalid => e
+    render json: { "error" => { "message" => e.record&.errors&.full_messages&.to_sentence.presence || "invalid record" } },
+           status: :unprocessable_entity
+  rescue ActiveStorage::FileNotFoundError, ActiveStorage::IntegrityError
+    render json: { "error" => { "message" => "imagem indisponível no disco" } }, status: :not_found
   end
 
-  # Server-side audio for a reply: the console plays the returned WAV in a
+  def transcribe
+    authorize :bento_chat, :transcribe?
+    return render(json: { "error" => { "message" => "STT disabled" } }, status: :not_found) unless SpeechToText::Registry.enabled?
+    return render(json: { "error" => { "message" => "audio content type required" } }, status: :unsupported_media_type) unless audio_content_type?
+    return render(json: { "error" => { "message" => "audio too large" } }, status: :payload_too_large) if request.content_length.to_i > TRANSCRIPTION_LIMIT_BYTES
+
+    audio = request.body.read(TRANSCRIPTION_LIMIT_BYTES + 1).to_s
+    return render(json: { "error" => { "message" => "audio too large" } }, status: :payload_too_large) if audio.bytesize > TRANSCRIPTION_LIMIT_BYTES
+    return render(json: { "error" => { "message" => "empty audio" } }, status: :bad_request) if audio.empty?
+
+    reply = SpeechToText::Registry.adapter_for(:whisper).transcribe(audio, content_type: request.media_type)
+    unless reply.success?
+      return render(json: { "error" => { "message" => "STT upstream error" } }, status: :bad_gateway)
+    end
+
+    text = reply.body.is_a?(Hash) ? reply.body["text"].to_s : reply.body.to_s
+    return render(json: { "error" => { "message" => "STT returned empty text" } }, status: :bad_gateway) if text.blank?
+
+    render json: { "text" => text }
+  end
+
   # gesture-unlocked AudioContext, so sound works on every surface regardless
   # of the browser's installed TTS voices (several Linux builds expose none).
   def speech
@@ -133,14 +164,7 @@ class BentoChatController < ApplicationController
                     .limit(50)
                     .to_a
 
-    render json: rows.map do |file|
-      {
-        id: file.id,
-        name: file.name,
-        content_type: file.content_type,
-        byte_size: file.byte_size
-      }
-    end
+    render json: rows.map { |file| { id: file.id, name: file.name, content_type: file.content_type, byte_size: file.byte_size } }
   end
 
   # Accept a shared file (multipart). Tenancy is handled by the middleware; the
@@ -155,39 +179,99 @@ class BentoChatController < ApplicationController
       return head(:payload_too_large)
     end
 
-    file = BentoFile.new(business: Current.business, user: current_user,
-                         name: shared_file_name(uploaded), note: params[:note])
-    file.attach_upload!(uploaded)
-    file.save!
+    content_type = uploaded.content_type if uploaded.respond_to?(:content_type)
+    unless BentoFile.accepted_content_type?(content_type)
+      return render(json: { "error" => { "message" => "tipo de arquivo não aceito" } },
+                    status: :unsupported_media_type)
+    end
+
+    file = BentoFile.create_with_upload!(
+      business: Current.business,
+      uploaded: uploaded,
+      name: params[:name],
+      note: params[:note],
+      user: current_user
+    )
 
     render json: { id: file.id, name: file.name, byte_size: file.byte_size }
+  rescue ActiveRecord::RecordInvalid => e
+    render json: { "error" => { "message" => e.record&.errors&.full_messages&.to_sentence.presence || "arquivo inválido" } },
+           status: :unprocessable_entity
   end
 
-  # Stream a shared file back to the console for download.
   def download
     authorize :bento_chat, :download?
 
     file = BentoFile.find(params[:id])
-    blob = file.blob
-    return head(:not_found) unless blob.attached?
+    attachment = file.blob
+    return head(:not_found) unless attachment&.attached?
 
-    send_data blob.download, filename: file.name,
-                             type: blob.content_type.presence || "application/octet-stream"
+    blob = attachment.blob
+    response.headers["Content-Disposition"] = ActionDispatch::Http::ContentDisposition.format(
+      disposition: "attachment",
+      filename: file.name
+    )
+    response.headers["Content-Type"] = blob.content_type.presence || "application/octet-stream"
+    self.response_body = blob_stream(blob)
   end
 
   private
+
+  # Resolve the optional image_id into a tenant-scoped image BentoFile within
+  # the vision size cap. Renders the error response (404/413) and returns nil
+  # when anything is off; create() aborts via performed?.
+  def resolve_uploaded_image
+    return nil if params[:image_id].blank?
+
+    file = BentoFile.find_by(id: params[:image_id])
+    unless file&.image?
+      render json: { "error" => { "message" => "imagem não encontrada" } }, status: :not_found
+      return nil
+    end
+    unless file.blob.attached?
+      render json: { "error" => { "message" => "imagem indisponível" } }, status: :not_found
+      return nil
+    end
+    if [ file.byte_size.to_i, file.blob.blob.byte_size.to_i ].max > BentoFile::VISION_MAX_BYTES
+      render json: { "error" => { "message" => "imagem grande demais (máx. 2MB)" } }, status: :payload_too_large
+      return nil
+    end
+    file
+  end
+
+  # Content handed to the engine: plain text, or a multimodal array carrying
+  # the base64 image (blobs are capped at 2MB, so this stays in memory).
+  def engine_input(image, text)
+    return text unless image
+
+    bytes = Base64.strict_encode64(image.blob.open { |file| file.read })
+    [
+      { type: "text", text: text },
+      { type: "image_url", image_url: { url: "data:#{image.content_type};base64,#{bytes}" } }
+    ]
+  end
+
+  def blob_stream(blob)
+    Enumerator.new do |chunks|
+      blob.service.open(blob.key, checksum: blob.checksum) do |file|
+        while (chunk = file.read(DOWNLOAD_CHUNK_BYTES))
+          chunks << chunk
+        end
+      end
+    end
+  end
 
   def files_context
     template = Rails.root.join("config/bento/files-tool.txt").read(encoding: "UTF-8")
     template.gsub("<lista>", BentoFilesDigest.call)
   end
 
-  def shared_file_name(uploaded)
-    params[:name].presence || uploaded.original_filename.to_s
-  end
-
   def json_request?
     request.media_type == "application/json"
+  end
+
+  def audio_content_type?
+    request.media_type.to_s.start_with?("audio/")
   end
 
   def render_unsupported_media_type
