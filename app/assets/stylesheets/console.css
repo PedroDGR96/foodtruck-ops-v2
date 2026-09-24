@@ -81,3 +81,9 @@ body {
 #attach.has-image { border-color: #00ff66; color: #00994d; }
 #mic { background: transparent; border: 1px solid #0a3d1f; border-radius: 4px; color: #7fd9a2; font-size: 16px; line-height: 1; padding: 4px 8px; cursor: pointer; flex: 0 0 auto; }
 #mic.recording { border-color: #ff7a5c; color: #ff7a5c; }
+#camera { background: transparent; border: 1px solid #0a3d1f; border-radius: 4px; color: #7fd9a2; font-size: 16px; line-height: 1; padding: 4px 8px; cursor: pointer; flex: 0 0 auto; }
+#camera.active { border-color: #00ff66; color: #00ff66; }
+.camera-panel { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-top: 1px solid #0a3d1f; background: #010603; }
+.camera-panel[hidden] { display: none; }
+.camera-panel video { width: 96px; height: 72px; object-fit: cover; border: 1px solid #0a3d1f; background: #000; }
+.camera-panel button { background: transparent; border: 1px solid #0a3d1f; color: #7fd9a2; padding: 4px 8px; }

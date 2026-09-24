@@ -30,6 +30,31 @@ RSpec.describe "Bento chat image upload contract" do
     expect(source).to include('window.localStorage.setItem("bento-chat-mode", this.mode)')
   end
 
+  it "exposes an explicit local camera preview with snapshot-only capture and cleanup" do
+    expect(view).to include('id="camera-panel"')
+    expect(view).to include('data-bento-chat-target="cameraPreview"')
+    expect(view).to include('data-action="click->bento-chat#toggleCamera"')
+    expect(view).to include('data-action="click->bento-chat#captureSnapshot"')
+    expect(source).to include("navigator.mediaDevices?.getUserMedia")
+    expect(source).to include('video: { facingMode: "user" }')
+    expect(source).to include("audio: false")
+    expect(source).to include("this.cameraStream.getTracks().forEach((track) => track.stop())")
+    expect(source).to include("canvas.toBlob")
+    expect(source).to include("this.attachImage(file)")
+    expect(source).to include("this.cameraTarget.classList.toggle(\"active\", active)")
+  end
+
+  it "guards camera requests and cleans up on page lifecycle events" do
+    expect(source).to include('window.addEventListener("pagehide", this.pagehideHandler)')
+    expect(source).to include('window.removeEventListener("pagehide", this.pagehideHandler)')
+    expect(source).to include("this.cameraGeneration += 1")
+    expect(source).to include("this.cameraPending = false")
+    expect(source).to include("if (this.cameraPending)")
+    expect(source).to include("if (generation !== this.cameraGeneration)")
+    expect(source).to include("stream.getTracks().forEach((track) => track.stop())")
+    expect(source).to include("await this.cameraPreviewTarget.play()")
+  end
+
   it "blocks sends while an image upload is pending" do
     expect(source).to include("this.uploadingImage = true")
     expect(source).to include("if (this.uploadingImage)")

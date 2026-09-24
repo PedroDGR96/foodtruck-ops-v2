@@ -15,7 +15,7 @@ import { Controller } from "@hotwired/stimulus"
 // Assistant replies may carry an `@file:name` / `@fim` block; the client
 // downloads the produced file and clips the block out of display and speech.
 export default class extends Controller {
-  static targets = ["log", "form", "input", "attach", "mic", "mode"]
+  static targets = ["log", "form", "input", "attach", "mic", "mode", "camera", "cameraPanel", "cameraPreview", "cameraSnapshot"]
 
   connect() {
     this.host = this.formTarget.dataset.host || "user@bento"
@@ -31,8 +31,13 @@ export default class extends Controller {
     this.logTarget.querySelectorAll(".ln[data-bento-id]")
       .forEach((el) => this.rendered.add(el.dataset.bentoId))
     this.attempts = 0
+    this.cameraGeneration = 0
+    this.cameraPending = false
+    this.pagehideHandler = () => this.stopCamera()
+    window.addEventListener("pagehide", this.pagehideHandler)
     this.visibilityHandler = () => {
       if (document.visibilityState === "visible") this.reconcile()
+      else this.stopCamera()
     }
     document.addEventListener("visibilitychange", this.visibilityHandler)
     // The reply audio plays through an AudioContext; browsers only run it
@@ -50,17 +55,20 @@ export default class extends Controller {
     }
     this.logTarget.addEventListener("click", this.downloadHandler)
     this.modeTarget.addEventListener("change", this.modeHandler)
+    this.setCameraActive(false)
     this.setAudioState(this.speech ? "som liga ao tocar" : "som off")
     this.scrollBottom()
   }
 
   disconnect() {
+    window.removeEventListener("pagehide", this.pagehideHandler)
     document.removeEventListener("visibilitychange", this.visibilityHandler)
     document.removeEventListener("pointerdown", this.unlockHandler)
     document.removeEventListener("touchstart", this.unlockHandler)
     document.removeEventListener("keydown", this.unlockHandler)
     this.logTarget.removeEventListener("click", this.downloadHandler)
     this.modeTarget.removeEventListener("change", this.modeHandler)
+    this.stopCamera()
     if (this.audioCtx) this.audioCtx.close()
     this.stopRecording()
     clearTimeout(this.timeout)
@@ -211,6 +219,91 @@ export default class extends Controller {
       default:
         this.consoleLine(`comando desconhecido: ${command}`, "err")
     }
+  }
+
+  async toggleCamera() {
+    if (this.cameraPending) {
+      this.stopCamera()
+      return
+    }
+    if (this.cameraStream) {
+      this.stopCamera()
+      return
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      if (!this.covert) this.consoleLine("[camera] câmera não suportada neste navegador", "err")
+      return
+    }
+
+    const generation = ++this.cameraGeneration
+    this.cameraPending = true
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "user" },
+        audio: false
+      })
+      if (generation !== this.cameraGeneration) {
+        stream.getTracks().forEach((track) => track.stop())
+        return
+      }
+      this.cameraStream = stream
+      this.cameraPreviewTarget.srcObject = stream
+      await this.cameraPreviewTarget.play()
+      if (generation !== this.cameraGeneration) {
+        stream.getTracks().forEach((track) => track.stop())
+        return
+      }
+      this.cameraPanelTarget.hidden = false
+      this.cameraSnapshotTarget.hidden = false
+      this.setCameraActive(true)
+    } catch (error) {
+      if (generation === this.cameraGeneration) {
+        this.stopCamera()
+        const reason = error?.name === "NotAllowedError" ? "permissão negada" : "câmera indisponível"
+        if (!this.covert) this.consoleLine(`[camera] ${reason}`, "err")
+      }
+    } finally {
+      if (generation === this.cameraGeneration) this.cameraPending = false
+    }
+  }
+
+  stopCamera() {
+    this.cameraGeneration += 1
+    this.cameraPending = false
+    if (this.cameraStream) {
+      this.cameraStream.getTracks().forEach((track) => track.stop())
+      this.cameraStream = null
+    }
+    if (this.cameraPreviewTarget) this.cameraPreviewTarget.srcObject = null
+    if (this.cameraPanelTarget) this.cameraPanelTarget.hidden = true
+    if (this.cameraSnapshotTarget) this.cameraSnapshotTarget.hidden = true
+    this.setCameraActive(false)
+  }
+
+  captureSnapshot() {
+    if (!this.cameraStream || !this.cameraPreviewTarget.videoWidth) {
+      if (!this.covert) this.consoleLine("[camera] preview não está pronto", "err")
+      return
+    }
+    const canvas = document.createElement("canvas")
+    canvas.width = this.cameraPreviewTarget.videoWidth
+    canvas.height = this.cameraPreviewTarget.videoHeight
+    canvas.getContext("2d").drawImage(this.cameraPreviewTarget, 0, 0)
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        if (!this.covert) this.consoleLine("[camera] não foi possível capturar", "err")
+        return
+      }
+      const file = new File([blob], `camera-${Date.now()}.jpg`, { type: "image/jpeg" })
+      this.attachImage(file)
+    }, "image/jpeg", 0.85)
+  }
+
+  setCameraActive(active) {
+    if (!this.cameraTarget) return
+    this.cameraTarget.classList.toggle("active", active)
+    this.cameraTarget.setAttribute("aria-pressed", active ? "true" : "false")
+    this.cameraTarget.title = active ? "desligar câmera" : "ligar câmera"
   }
 
   // --- vision (📎) -------------------------------------------------------

@@ -19,6 +19,11 @@
       <%= yield %>
     </div>
 
+    <div class="camera-panel" id="camera-panel" data-bento-chat-target="cameraPanel" hidden>
+      <video data-bento-chat-target="cameraPreview" autoplay playsinline muted aria-label="preview da câmera"></video>
+      <button type="button" data-bento-chat-target="cameraSnapshot" data-action="click->bento-chat#captureSnapshot">Capturar snapshot</button>
+    </div>
+
     <form id="line" data-bento-chat-target="form" data-bento-chat-host="<%= @hostname %>" data-bento-chat-speech="<%= @speech_enabled %>" data-bento-chat-stt="<%= @stt_enabled %>" data-bento-chat-covert="<%= @covert %>" data-action="submit->bento-chat#send" autocomplete="off">
       <span class="prompt">$</span>
       <label class="mode-picker" for="mode">modo</label>
@@ -32,6 +37,9 @@
       <button type="button" id="attach" data-bento-chat-target="attach"
               aria-label="anexar imagem" title="anexar imagem (visão)"
               data-action="click->bento-chat#pickImageToAttach">📎</button>
+      <button type="button" id="camera" data-bento-chat-target="camera"
+              aria-label="ligar câmera" aria-pressed="false" title="ligar câmera"
+              data-action="click->bento-chat#toggleCamera">👁</button>
       <button type="button" id="mic" data-bento-chat-target="mic"
               aria-label="gravar áudio" title="gravar áudio (STT)"
               <%= "hidden" unless @stt_enabled %>

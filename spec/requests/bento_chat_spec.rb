@@ -1,4 +1,5 @@
 require "rails_helper"
+require "tempfile"
 
 RSpec.describe "BentoChat", type: :request do
   include ActiveJob::TestHelper
@@ -829,6 +830,32 @@ RSpec.describe "BentoChat", type: :request do
       expect(file.content_type).to eq("text/plain")
       expect(file.byte_size).to eq(File.size("spec/fixtures/files/relatorio.txt"))
       expect(file.blob.attached?).to be(true)
+    end
+
+    it "uploads a camera snapshot through durable storage and sends its image_id" do
+      login_as owner, scope: :user
+      Tempfile.create([ "camera", ".jpg" ]) do |snapshot|
+        snapshot.binmode
+        snapshot.write("\xFF\xD8\xFF\xD9")
+        snapshot.flush
+        upload = Rack::Test::UploadedFile.new(snapshot.path, "image/jpeg")
+
+        post "/v1/chat/files", params: { file: upload, name: "camera-snapshot.jpg" }
+        expect(response).to have_http_status(:ok)
+        image_id = JSON.parse(response.body).fetch("id")
+
+        mock = LmStudio::MockClient.new
+        LmStudio::Registry.register(:lm_studio, mock)
+        post "/v1/chat/completions",
+             params: { model: "bento-mvp", image_id: image_id,
+                       messages: [ { role: "user", content: "o que você vê?" } ] },
+             as: :json
+
+        expect(response).to have_http_status(:ok)
+        image_part = mock.last_payload[:messages].last["content"].last
+        expect(image_part[:type] || image_part["type"]).to eq("image_url")
+        expect(tenancy { BentoMessage.where(role: "user").last.content }).to start_with("[imagem: camera-snapshot.jpg]")
+      end
     end
 
     it "honors an explicit name parameter over the filename" do
