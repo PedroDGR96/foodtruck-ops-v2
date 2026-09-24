@@ -50,7 +50,7 @@ CREATE TABLE public.active_storage_attachments (
     id bigint NOT NULL,
     name character varying NOT NULL,
     record_type character varying NOT NULL,
-    record_id bigint NOT NULL,
+    record_id uuid NOT NULL,
     blob_id bigint NOT NULL,
     created_at timestamp(6) without time zone NOT NULL
 );
@@ -747,6 +747,7 @@ CREATE POLICY tenant_isolation ON public.integration_settings USING ((business_i
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20260924010000'),
 ('20260923010000'),
 ('20260923000000'),
 ('20260922000000'),

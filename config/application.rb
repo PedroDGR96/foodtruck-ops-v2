@@ -31,6 +31,13 @@ module App
     config.autoload_lib(ignore: %w[assets tasks generators])
     config.active_job.queue_adapter = :sidekiq
     config.active_record.schema_format = :sql
+    # ActiveStorage's post-commit `touch_attachments` preloads the polymorphic
+    # `record` (BentoFile), but that SELECT runs after the `with_business`
+    # transaction has committed and `SET LOCAL app.business_id` has expired --
+    # the RLS tenant_isolation policy then evaluates the empty GUC as
+    # `::uuid` and raises `invalid input syntax for type uuid: ""`. We never
+    # touch records when a blob file is touched, so skip that preload.
+    config.active_storage.touch_attachment_records = false
     config.middleware.insert_after Warden::Manager, TenantMiddleware
 
     # The application is fully Brazilian Portuguese: default locale, all
