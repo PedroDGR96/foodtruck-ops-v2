@@ -1,5 +1,6 @@
 class Current < ActiveSupport::CurrentAttributes
   attribute :business
+  attribute :chat_mode
 
   def business_id
     business&.id
