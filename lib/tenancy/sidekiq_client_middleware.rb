@@ -1,3 +1,5 @@
+require_relative "global_job_registry"
+
 module Tenancy
   class SidekiqClientMiddleware
     def call(_worker_class, job, _queue, _redis_pool)
