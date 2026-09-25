@@ -833,6 +833,27 @@ RSpec.describe "BentoChat", type: :request do
       expect(response.body).to eq("RIFFfakewave")
     end
 
+    it "gives each account its voice: female for the listed profile, male for everyone else" do
+      suffix = "#{Process.pid}-#{rand(100_000)}"
+      female_email = "female_#{suffix}@bentolocal.local"
+      male_email = "male_#{suffix}@bentolocal.local"
+      previous = ENV["BENTO_FEMALE_EMAILS"]
+      ENV["BENTO_FEMALE_EMAILS"] = female_email
+      { female_email => :female, male_email => :male }.each do |email, voice|
+        user = tenancy { create(:user, :owner, business: business, email: email) }
+        allow(BentoTts).to receive(:synthesize).with("oi bento", { voice: voice }).and_return("RIFF#{voice}")
+        login_as user, scope: :user
+
+        get "/v1/chat/speech", params: { text: "oi bento" }
+
+        expect(response).to have_http_status(:ok)
+        expect(response.body).to eq("RIFF#{voice}")
+        logout(:user)
+      end
+    ensure
+      previous.nil? ? ENV.delete("BENTO_FEMALE_EMAILS") : ENV["BENTO_FEMALE_EMAILS"] = previous
+    end
+
     it "answers 204 for blank text" do
       login_as owner, scope: :user
 
