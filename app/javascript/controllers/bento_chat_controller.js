@@ -15,7 +15,7 @@ import { Controller } from "@hotwired/stimulus"
 // Assistant replies may carry an `@file:name` / `@fim` block; the client
 // downloads the produced file and clips the block out of display and speech.
 export default class extends Controller {
-  static targets = ["log", "form", "input", "attach", "mic", "mode", "camera", "cameraPanel", "cameraPreview", "cameraSnapshot", "audioToggle", "callIndicator", "lookRequest", "lookCountdown", "autoLook", "autoLookInterval", "soundToggle", "soundMute", "soundVolume", "soundState", "soundTest", "playResponse", "callButton", "callPanel", "callState", "callRecording", "callListening", "callSpeaking", "callMute", "callStop", "callHear", "clearHistory", "stealthToggle", "houseMode", "houseWakeWord", "houseVadThreshold", "houseSilence", "houseStart", "houseState", "houseIndicator", "housePanic"]
+  static targets = ["log", "form", "input", "attach", "mic", "mode", "camera", "cameraPanel", "cameraPreview", "cameraSnapshot", "audioToggle", "callIndicator", "lookRequest", "lookCountdown", "autoLook", "autoLookInterval", "soundToggle", "soundMute", "soundVolume", "soundState", "soundTest", "playResponse", "callButton", "callPanel", "callState", "callRecording", "callListening", "callSpeaking", "callMute", "callStop", "callHear", "clearHistory", "stealthToggle", "houseMode", "houseWakeWord", "houseVadThreshold", "houseSilence", "houseStart", "houseState", "houseIndicator", "housePanic", "houseMenuLabel"]
 
   connect() {
     this.host = this.formTarget.dataset.host || "user@bento"
@@ -250,6 +250,7 @@ export default class extends Controller {
     if (this.houseStartTarget) {
       this.houseStartTarget.textContent = active ? "Parar escuta" : "Ativar escuta local"
       this.houseStartTarget.setAttribute("aria-pressed", active ? "true" : "false")
+      this.setSoundPlaybackState(this.houseStartTarget, this.houseListeningPending)
     }
     if (this.houseIndicatorTarget) {
       this.houseIndicatorTarget.hidden = !active
@@ -257,6 +258,9 @@ export default class extends Controller {
     }
     if (this.houseStateTarget) {
       this.houseStateTarget.textContent = active ? (this.houseProcessing ? "processando localmente" : "escuta contínua local") : "desligado"
+    }
+    if (this.houseMenuLabelTarget) {
+      this.houseMenuLabelTarget.textContent = this.houseListeningMode === "wake" ? "Wake + VAD" : (this.houseListeningMode === "continuous" ? "VAD contínua" : "Desligado")
     }
   }
 
@@ -279,6 +283,7 @@ export default class extends Controller {
 
     const generation = ++this.houseListeningGeneration
     this.houseListeningPending = true
+    this.setSoundPlaybackState(this.houseStartTarget, true)
     this.houseListeningStream = null
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false })
@@ -488,12 +493,37 @@ export default class extends Controller {
     if (bar) bar.textContent = `── ${state}`
   }
 
+  setSoundPlaybackState(target, loading) {
+    if (!target) return
+    target.disabled = loading
+    target.setAttribute("aria-busy", loading ? "true" : "false")
+  }
+
+  setActionState(target, state) {
+    if (!target) return
+    target.disabled = state === "loading"
+    target.setAttribute("aria-busy", state === "loading" ? "true" : "false")
+    if (target.dataset) target.dataset.state = state
+  }
+
   playLastResponse() {
     if (!this.lastResponseText) {
+      this.setAudioState("sem resposta para tocar")
       if (!this.covert) this.consoleLine("[audio] ainda não há resposta para tocar", "err")
       return
     }
-    this.speak(this.lastResponseText, { prompt: "play-response" })
+    if (!this.soundEnabled) {
+      this.setAudioState("som off — ative o som")
+      return
+    }
+    this.setSoundPlaybackState(this.playResponseTarget, true)
+    this.unlock()
+    if (!this.audioCtx) {
+      this.setAudioState("áudio bloqueado — toque novamente")
+      this.setSoundPlaybackState(this.playResponseTarget, false)
+      return
+    }
+    return this.speak(this.lastResponseText, { prompt: "play-response", control: "playResponse" })
   }
 
   loadStealthMode() {
@@ -647,6 +677,7 @@ export default class extends Controller {
     this.stopSpeaking()
     this.soundEnabled = !this.soundEnabled
     this.setSoundState()
+    if (this.soundEnabled) this.unlock()
     try {
       window.localStorage.setItem("bento-sound-enabled", this.soundEnabled ? "1" : "0")
     } catch (_) {
@@ -681,11 +712,13 @@ export default class extends Controller {
 
   testSound() {
     if (!this.soundEnabled) {
+      this.setAudioState("som off — ative o som")
       if (!this.covert) this.consoleLine("[audio] ative a saída de som primeiro", "err")
       return
     }
     this.unlock()
-    this.speak("Este é um teste de som do Bento.", { prompt: "/som" })
+    this.setSoundPlaybackState(this.soundTestTarget, true)
+    this.speak("Este é um teste de som do Bento.", { prompt: "/som", control: "soundTest" })
   }
 
   stopAudioSource() {
@@ -844,6 +877,7 @@ export default class extends Controller {
 
     const generation = ++this.cameraGeneration
     this.cameraPending = true
+    this.setActionState(this.cameraTarget, "loading")
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: "user" },
@@ -917,6 +951,7 @@ export default class extends Controller {
 
   setCameraActive(active) {
     if (!this.cameraTarget) return
+    this.setActionState(this.cameraTarget, active ? "active" : "idle")
     this.cameraTarget.classList.toggle("active", active)
     this.cameraTarget.setAttribute("aria-pressed", active ? "true" : "false")
     this.cameraTarget.title = active ? "desligar câmera" : "ligar câmera"
@@ -924,6 +959,8 @@ export default class extends Controller {
 
   async requestLook() {
     const csrf = document.querySelector('meta[name="csrf-token"]')?.content || ""
+    let state = "success"
+    this.setActionState(this.lookRequestTarget, "loading")
     try {
       const response = await fetch("/v1/chat/look", {
         method: "POST",
@@ -931,6 +968,7 @@ export default class extends Controller {
         body: JSON.stringify({ event: "look_requested", interval_seconds: this.autoLookSeconds })
       })
       if (!response.ok) {
+        state = "error"
         if (!this.covert) this.consoleLine(`[camera] look indisponível (HTTP ${response.status})`, "err")
         return
       }
@@ -939,8 +977,11 @@ export default class extends Controller {
       if (this.cameraStream) this.captureSnapshot()
       else this.lookRequestActive = false
     } catch (_) {
+      state = "error"
       this.lookRequestActive = false
       if (!this.covert) this.consoleLine("[camera] look indisponível (sem conexão)", "err")
+    } finally {
+      this.setActionState(this.lookRequestTarget, state)
     }
   }
 
@@ -1019,6 +1060,7 @@ export default class extends Controller {
 
   finishImageUpload() {
     this.uploadingImage = false
+    this.setActionState(this.attachTarget, "idle")
     this.inputTarget.disabled = false
     this.inputTarget.focus()
   }
@@ -1032,6 +1074,7 @@ export default class extends Controller {
   attachImage(file, onUploaded = () => {}) {
     if (this.uploadingImage) return
     this.uploadingImage = true
+    this.setActionState(this.attachTarget, "loading")
     this.inputTarget.disabled = true
     this.downscaleImage(file).then((downscaled) => {
       if (!downscaled) {
@@ -1367,13 +1410,24 @@ export default class extends Controller {
   // lists zero speech voices, Android blocks async synthesis — a fetched WAV
   // depends on neither. Only the newest reply jumps the queue.
   async speak(text, options = {}) {
-    if (!this.soundEnabled || this.soundMuted || !text || !this.audioCtx) return
+    const controlTarget = options.control === "playResponse" ? this.playResponseTarget : (options.control === "soundTest" ? this.soundTestTarget : null)
+    this.setSoundPlaybackState(controlTarget, true)
+    if (!this.soundEnabled || this.soundMuted || !text) {
+      this.setSoundPlaybackState(controlTarget, false)
+      return
+    }
+    if (!this.audioCtx) {
+      this.setAudioState("toque para liberar o som")
+      this.setSoundPlaybackState(controlTarget, false)
+      return
+    }
     const generation = ++this.soundGeneration
     this.stopAudioSource()
     try {
       const response = await fetch(`/v1/chat/speech?text=${encodeURIComponent(text)}`)
       if (generation !== this.soundGeneration || !this.soundEnabled || this.soundMuted) return
       if (!response.ok) {
+        this.setAudioState("TTS local indisponível")
         if (!this.covert) this.consoleLine(`[audio] sem som (HTTP ${response.status})`, "err")
         return
       }
@@ -1396,9 +1450,11 @@ export default class extends Controller {
       source.connect(this.audioGain)
       this.bufferSource = source
       if (this.callActive) this.setCallPhase("speaking")
+      this.setAudioState("som ativo")
       source.onended = () => {
         if (this.bufferSource === source) this.bufferSource = null
         if (this.callActive) this.setCallPhase("listening")
+        if (generation === this.soundGeneration) this.setAudioState("som pronto")
       }
       if (generation !== this.soundGeneration || !this.soundEnabled || this.soundMuted) {
         this.stopAudioSource()
@@ -1407,9 +1463,12 @@ export default class extends Controller {
       source.start()
     } catch (_) {
       if (generation === this.soundGeneration) this.stopAudioSource()
+      this.setAudioState("falha no áudio local")
       if (!this.covert && options.prompt !== "/som") {
         this.consoleLine("[audio] falha ao reproduzir — tente /som", "err")
       }
+    } finally {
+      this.setSoundPlaybackState(controlTarget, false)
     }
   }
 
