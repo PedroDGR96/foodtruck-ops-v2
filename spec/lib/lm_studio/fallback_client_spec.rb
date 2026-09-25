@@ -34,15 +34,15 @@ RSpec.describe LmStudio::FallbackClient do
     expect(spare.last_payload).to be_nil
   end
 
-  it "starts Fast text at .85 and continues to .245 without calling 27B" do
+  it "starts Fast text at .245 and continues to .85 without calling 27B" do
     primary = stub_client(status: 200)
     first = stub_client(status: 502)
     second = stub_client(status: 200)
     client = described_class.new(
       primary: primary,
       spares: [
-        { model: "qwen3.8-9b-heretic-uncensored-nvfp4", client: first, vision: true },
-        { model: "qwen3.8-9b-distill-uncensored-heretic", client: second, vision: true }
+        { model: "qwen3.8-9b-distill-uncensored-heretic", client: first, vision: true },
+        { model: "qwen3.8-9b-heretic-uncensored-nvfp4", client: second, vision: true }
       ]
     )
 
@@ -50,19 +50,19 @@ RSpec.describe LmStudio::FallbackClient do
 
     expect(reply.status).to eq(200)
     expect(primary.last_payload).to be_nil
-    expect(first.last_payload["model"]).to eq("qwen3.8-9b-heretic-uncensored-nvfp4")
-    expect(second.last_payload["model"]).to eq("qwen3.8-9b-distill-uncensored-heretic")
+    expect(first.last_payload["model"]).to eq("qwen3.8-9b-distill-uncensored-heretic")
+    expect(second.last_payload["model"]).to eq("qwen3.8-9b-heretic-uncensored-nvfp4")
   end
 
-  it "keeps Fast vision on the .85 then .245 vision-capable chain" do
+  it "keeps Fast vision on the .245 then .85 vision-capable chain" do
     primary = stub_client(status: 200)
     first = stub_client(status: 502)
     second = stub_client(status: 200)
     client = described_class.new(
       primary: primary,
       spares: [
-        { model: "qwen3.8-9b-heretic-uncensored-nvfp4", client: first, vision: true },
-        { model: "qwen3.8-9b-distill-uncensored-heretic", client: second, vision: true }
+        { model: "qwen3.8-9b-distill-uncensored-heretic", client: first, vision: true },
+        { model: "qwen3.8-9b-heretic-uncensored-nvfp4", client: second, vision: true }
       ]
     )
 
@@ -71,7 +71,7 @@ RSpec.describe LmStudio::FallbackClient do
     expect(reply.status).to eq(200)
     expect(primary.last_payload).to be_nil
     expect(first.last_payload["messages"]).to eq(image_payload["messages"])
-    expect(second.last_payload["model"]).to eq("qwen3.8-9b-distill-uncensored-heretic")
+    expect(second.last_payload["model"]).to eq("qwen3.8-9b-heretic-uncensored-nvfp4")
   end
 
   it "keeps Smart vision on 27B before the approved chain" do
@@ -226,16 +226,16 @@ RSpec.describe LmStudio::FallbackClient do
     expect(described_class.payload_has_image?(text_payload)).to be(false)
   end
 
-  it "builds the approved .85 then .245 default chain" do
+  it "builds the approved .245 then .85 default chain" do
     client = described_class.from_env
 
     expect(client.spares.map { |spare| spare[:model] }).to eq([
-      "qwen3.8-9b-heretic-uncensored-nvfp4",
-      "qwen3.8-9b-distill-uncensored-heretic"
+      "qwen3.8-9b-distill-uncensored-heretic",
+      "qwen3.8-9b-heretic-uncensored-nvfp4"
     ])
     expect(client.spares.map { |spare| spare[:client].base_url }).to eq([
-      "http://192.168.0.85:1234",
-      "http://192.168.0.245:1234"
+      "http://192.168.0.245:1234",
+      "http://192.168.0.85:1234"
     ])
   end
 
