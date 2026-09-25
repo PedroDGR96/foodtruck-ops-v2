@@ -42,6 +42,18 @@ RSpec.describe LmStudio::Client do
     expect(JSON.parse(last_request.body)).to eq({ "model" => "x" })
   end
 
+  it "bounds connect, write, and read timeouts on the upstream request" do
+    received = nil
+    allow(Net::HTTP).to receive(:start) do |*args, **kwargs, &block|
+      received = kwargs
+      block.call(double(request: double(code: "200", body: "{}")))
+    end
+
+    described_class.new(base_url: "http://engine.example:8123", read_timeout: 45).chat({})
+
+    expect(received).to include(open_timeout: 45, read_timeout: 45, write_timeout: 45)
+  end
+
   it "passes through upstream error bodies without raising" do
     response = double(code: "502", body: '{"error":{"message":"mi50: at concurrency limit"}}')
     http = double(request: response)
