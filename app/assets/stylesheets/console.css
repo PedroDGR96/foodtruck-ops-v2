@@ -90,3 +90,6 @@ body {
 .camera-panel[hidden] { display: none; }
 .camera-panel video { width: 96px; height: 72px; object-fit: cover; border: 1px solid #0a3d1f; background: #000; }
 .camera-panel button { background: transparent; border: 1px solid #0a3d1f; color: #7fd9a2; padding: 4px 8px; }
+.camera-panel .look-countdown { color: #ff7a5c; font-size: 11px; white-space: nowrap; }
+.camera-panel .auto-look-control { color: #7fd9a2; font-size: 11px; display: inline-flex; align-items: center; gap: 3px; }
+.camera-panel input[type="number"] { width: 52px; background: #010603; border: 1px solid #0a3d1f; color: #c8ffd7; padding: 2px; }

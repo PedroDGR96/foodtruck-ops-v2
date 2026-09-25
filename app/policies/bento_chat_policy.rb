@@ -19,6 +19,10 @@ class BentoChatPolicy < ApplicationPolicy
     true
   end
 
+  def look?
+    true
+  end
+
   def files?
     true
   end
