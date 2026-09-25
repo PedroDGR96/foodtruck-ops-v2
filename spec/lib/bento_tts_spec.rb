@@ -11,6 +11,10 @@ RSpec.describe BentoTts do
     File.unlink(bin) if bin && File.exist?(bin)
   end
 
+  def stub_service(http, code:, body:)
+    expect(http).to receive(:request).and_return(Struct.new(:code, :body).new(code, body))
+  end
+
   describe ".detect_lang" do
     it "prefers pt-BR when Portuguese function words dominate" do
       expect(described_class.detect_lang("sim, eu estou aqui e quero sim")).to eq("pt-BR")
@@ -84,10 +88,6 @@ RSpec.describe BentoTts do
       original_en.nil? ? ENV.delete("TTS_EN_URL") : ENV["TTS_EN_URL"] = original_en
     end
 
-    def stub_service(http, code:, body:)
-      expect(http).to receive(:request).and_return(Struct.new(:code, :body).new(code, body))
-    end
-
     it "routes pt-BR to the pt-BR daemon and en-US to the en-US daemon" do
       expect(described_class.service_url("pt-BR")).to eq("http://127.0.0.1:8123/synthesize")
       expect(described_class.service_url("en-US")).to eq("http://127.0.0.1:8124/synthesize")
@@ -121,6 +121,77 @@ RSpec.describe BentoTts do
       stub_espeak("#!/bin/sh\nprintf 'RIFF%s' \"$3\"\n") do
         expect(described_class.synthesize("sim, você é um bom companheiro")).to eq("RIFFpt-BR+f3")
       end
+    end
+  end
+
+  describe "gendered neural voices" do
+    def with_env(pairs)
+      previous = pairs.transform_values { ENV[_1] }
+      pairs.each { |key, value| ENV[key] = value }
+      yield
+    ensure
+      previous.each { |key, value| value.nil? ? ENV.delete(key) : ENV[key] = value }
+    end
+
+    it "routes each language/gender pair to its dedicated daemon URL" do
+      with_env({
+        "TTS_PT_F_URL" => "http://127.0.0.1:8123/synthesize",
+        "TTS_EN_F_URL" => "http://127.0.0.1:8124/synthesize",
+        "TTS_PT_M_URL" => "http://127.0.0.1:8125/synthesize",
+        "TTS_EN_M_URL" => "http://127.0.0.1:8126/synthesize"
+      }) do
+        expect(described_class.service_url("pt-BR", :female)).to eq("http://127.0.0.1:8123/synthesize")
+        expect(described_class.service_url("pt-BR", :male)).to eq("http://127.0.0.1:8125/synthesize")
+        expect(described_class.service_url("en-US", :female)).to eq("http://127.0.0.1:8124/synthesize")
+        expect(described_class.service_url("en-US", :male)).to eq("http://127.0.0.1:8126/synthesize")
+      end
+    end
+
+    it "falls back to the generic per-language URL when the gendered one is unset" do
+      ENV["TTS_PT_URL"] = "http://127.0.0.1:8123/synthesize"
+
+      expect(described_class.service_url("pt-BR", :female)).to eq("http://127.0.0.1:8123/synthesize")
+      expect(described_class.service_url("pt-BR", :male)).to eq("http://127.0.0.1:8123/synthesize")
+    ensure
+      ENV.delete("TTS_PT_URL")
+    end
+
+    it "synthesizes a female-voice request through the female daemon" do
+      with_env({ "TTS_PT_F_URL" => "http://127.0.0.1:8123/synthesize" }) do
+        allow(Net::HTTP).to receive(:start).and_yield(double("http").tap do |http|
+          stub_service(http, code: "200", body: "RIFFdii")
+        end)
+
+        expect(described_class.synthesize("oi tudo bem", voice: :female)).to eq("RIFFdii")
+      end
+    end
+  end
+
+  describe ".voice_for" do
+    def with_female_emails(value)
+      previous = ENV["BENTO_FEMALE_EMAILS"]
+      ENV["BENTO_FEMALE_EMAILS"] = value
+      yield
+    ensure
+      previous.nil? ? ENV.delete("BENTO_FEMALE_EMAILS") : ENV["BENTO_FEMALE_EMAILS"] = previous
+    end
+
+    it "gives Pedro's profile a female voice and everyone else male" do
+      expect(described_class.voice_for("N@bentolocal.local")).to eq(:female)
+      expect(described_class.voice_for("kitchen@bentolocal.local")).to eq(:male)
+    end
+
+    it "adds extra female profiles from BENTO_FEMALE_EMAILS, case-insensitively" do
+      with_female_emails("ana@bentolocal.local, Joe@example.com") do
+        expect(described_class.voice_for("Ana@bentolocal.local")).to eq(:female)
+        expect(described_class.voice_for("joe@example.com")).to eq(:female)
+        expect(described_class.voice_for("zed@example.com")).to eq(:male)
+      end
+    end
+
+    it "treats nil or blank emails as male" do
+      expect(described_class.voice_for(nil)).to eq(:male)
+      expect(described_class.voice_for("")).to eq(:male)
     end
   end
 end
