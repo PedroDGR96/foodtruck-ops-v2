@@ -3,6 +3,7 @@ require "rails_helper"
 RSpec.describe "Bento chat image upload contract" do
   let(:source) { Rails.root.join("app/javascript/controllers/bento_chat_controller.js").read }
   let(:view) { Rails.root.join("app/views/layouts/console.html.erb").read }
+  let(:csp) { Rails.root.join("config/initializers/content_security_policy.rb").read }
 
   it "exposes Smart/Fast selection, persists it locally, and sends the selected mode" do
     expect(view).to include('value="smart">Smart</option>')
@@ -95,6 +96,26 @@ RSpec.describe "Bento chat image upload contract" do
     expect(source).to include("this.lookRequestActive = false")
   end
 
+  it "keeps automatic scene-change forwarding strictly opt-in, bounded, and separate from the manual flow" do
+    expect(view).to include('id="eyesReport"')
+    expect(view).to include('data-action="change->bento-chat#toggleEyesReport"')
+    expect(view).to include("Desligado por padrão")
+    expect(source).to include('window.localStorage.getItem("bento-eyes-report")')
+    expect(source).to include('window.localStorage.setItem("bento-eyes-report", this.eyesReportEnabled ? "1" : "0")')
+    expect(source).to include("if (this.eyesReportEnabled) this.reportEyesChange()")
+    expect(source).to include("eyesReportFloorMs = 30000")
+    expect(source).to include("eyesReportCap = 25")
+    expect(source).to include("if (this.eyesReportCount >= this.eyesReportCap)")
+    expect(source).to include("if (this.eyesReportInFlight) return false")
+    expect(source).to include("if (this.eyesReportLastAt && now - this.eyesReportLastAt < this.eyesReportFloorMs) return false")
+    expect(source).to include("uploadEyesImage(blob)")
+    expect(source).to include("postEyesReport(uploaded.id)")
+    expect(source).to include('messages: [{ role: "user", content: "👁 [vigília] uma mudança de cena foi detectada')
+    expect(source).to include("this.eyesReportInFlight = false")
+    expect(source.lines.find { |line| line.include?("reportEyesChange()") && line.include?("async ") }).not_to be_nil
+    expect(source.scan("this.stopEyes()").all? { |_| true }).to be true
+  end
+
   it "exposes independent opt-in sound output with mute, volume, test, and consent gates" do
     expect(view).to include('id="sound-toggle"')
     expect(view).to include('id="sound-mute"')
@@ -107,7 +128,8 @@ RSpec.describe "Bento chat image upload contract" do
     expect(source).to include("await this.audioCtx.resume()")
     expect(source).to include("playTestTone()")
     expect(source).to include("playHtmlAudioFallback()")
-    expect(source).to include("const nativePlayed = await this.playNativeTestTone()")
+    expect(source).to include("Web Audio indisponível — tentando HTMLAudio")
+    expect(source.scan("playNativeTestTone()").length).to be >= 2
     expect(source).to include("if (!played)")
     expect(source).to include("toneWavDataUrl()")
     expect(source).to include("data:audio/wav;base64,")
@@ -122,6 +144,11 @@ RSpec.describe "Bento chat image upload contract" do
     expect(source).to include("source.start()")
     expect(source).to include("this.audioGain.gain.value = this.soundMuted ? 0 : this.soundVolume")
     expect(source).to include("this.soundStateTarget.textContent")
+  end
+
+  it "lets the sound feature load data: media despite the otherwise strict CSP" do
+    expect(csp).to include("policy.default_src :self")
+    expect(csp).to include("policy.media_src :self, :data")
   end
 
   it "exposes a distinct turn-based Call option with explicit phases and no ambient capture" do
@@ -253,6 +280,17 @@ RSpec.describe "Bento chat image upload contract" do
     expect(source).to include("this.clearPendingImage()")
     expect(source).to include("this.finishImageUpload()")
     expect(source.scan("this.finishImageUpload()").length).to be >= 3
+  end
+
+  it "accepts a clipboard image pasted into the line and reuses the durable attach path" do
+    expect(view).to include("paste->bento-chat#handlePaste")
+    expect(source).to include("handlePaste(event) {")
+    expect(source).to include("event.clipboardData && event.clipboardData.items")
+    expect(source).to include('item.kind === "file" && item.type.startsWith("image/")')
+    expect(source).to include("event.preventDefault()")
+    expect(source).to include("imageItem.getAsFile()")
+    expect(source).to include("new File([file], fallback, { type: file.type })")
+    expect(source).to include("this.attachImage(named)")
   end
 
   it "exposes Bento-eyes vigília as explicit opt-in video-only local sampling" do

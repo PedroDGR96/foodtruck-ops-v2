@@ -130,6 +130,9 @@ body {
 .eyes-options { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .eyes-options input[type="number"] { width: 64px; background: #010603; border: 1px solid #0a3d1f; color: #c8ffd7; padding: 4px 5px; }
 .eyes-options input[type="number"]:focus-visible { border-color: #00ff66; outline: 0; }
+.eyes-options label.consent { flex: 0 0 100%; display: inline-flex; align-items: center; gap: 6px; color: #7fd9a2; font-size: 11px; cursor: pointer; margin-top: 6px; }
+.eyes-options label.consent input[type="checkbox"] { accent-color: #00ff66; }
+.eyes-options .consent-note { flex: 0 0 100%; color: #3fd07f; font-size: 11px; margin-top: 2px; }
 #sound-toggle, #sound-mute, #sound-test { background: transparent; border: 1px solid #0a3d1f; border-radius: 4px; color: #7fd9a2; font-size: 13px; line-height: 1; padding: 4px 6px; cursor: pointer; flex: 0 0 auto; }
 #sound-toggle.active { border-color: #00ff66; color: #00ff66; }
 .sound-state { color: #3fd07f; font-size: 11px; white-space: nowrap; }
