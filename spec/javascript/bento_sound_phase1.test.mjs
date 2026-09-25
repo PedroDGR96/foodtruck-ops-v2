@@ -14,7 +14,7 @@ const context = vm.createContext({
   clearInterval,
   clearTimeout,
   console,
-  document: { querySelector: () => null },
+  document: { querySelector: () => null, getElementById: () => null },
   fetch: async () => { throw new Error("fetch should not run"); },
   navigator: {},
   setInterval,

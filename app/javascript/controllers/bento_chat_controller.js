@@ -38,6 +38,9 @@ export default class extends Controller {
     this.historyReloadAbortController = null
     this.reconcileAbortController = null
     this.chatAbortController = null
+    // Visible Send button (optional element, not a Stimulus target) mirrors the
+    // line lock so PC + phone can submit through the same form submit path.
+    this.sendButtonElement = document.getElementById("send") || null
     this.cameraGeneration = 0
     this.cameraPending = false
     this.recordingGeneration = 0
@@ -1000,6 +1003,12 @@ export default class extends Controller {
     return this.mode
   }
 
+  setLineDisabled(value) {
+    this.inputTarget.disabled = value
+    const button = this.sendButtonElement
+    if (button) button.disabled = value
+  }
+
   send(event) {
     event?.preventDefault?.()
     if (this.uploadingImage) {
@@ -1014,7 +1023,7 @@ export default class extends Controller {
         if (!this.uploadingImage && !this.chatAbortController) {
           // Stale lock with no request in flight — release it and dispatch
           // instead of silently dropping the user's Enter.
-          this.inputTarget.disabled = false
+          this.setLineDisabled(false)
           this.inputTarget.focus()
           if (!this.covert) this.consoleLine("[worker] linha destravada — enviando…", "dim")
         } else {
@@ -1042,7 +1051,7 @@ export default class extends Controller {
 
   postMessage(text) {
     this.stopEyes()
-    this.inputTarget.disabled = true
+    this.setLineDisabled(true)
     this.attempts = 0
     if (!this.covert) {
       this.showPending("[worker] aguardando upstream…")
@@ -1088,7 +1097,7 @@ export default class extends Controller {
         clearTimeout(timeout)
         if (this.chatAbortController === controller) {
           this.chatAbortController = null
-          this.inputTarget.disabled = false
+          this.setLineDisabled(false)
           this.inputTarget.focus()
         }
       })
@@ -1337,7 +1346,7 @@ export default class extends Controller {
   finishImageUpload() {
     this.uploadingImage = false
     this.setActionState(this.attachTarget, "idle")
-    this.inputTarget.disabled = false
+    this.setLineDisabled(false)
     this.inputTarget.focus()
   }
 
@@ -1351,7 +1360,7 @@ export default class extends Controller {
     if (this.uploadingImage) return
     this.uploadingImage = true
     this.setActionState(this.attachTarget, "loading")
-    this.inputTarget.disabled = true
+    this.setLineDisabled(true)
     this.downscaleImage(file).then((downscaled) => {
       if (!downscaled) {
         if (!this.covert) this.consoleLine("não foi possível ler a imagem", "err")

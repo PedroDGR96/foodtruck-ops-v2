@@ -61,6 +61,17 @@ RSpec.describe "BentoChat", type: :request do
       expect(response).to redirect_to(new_user_session_path)
     end
 
+    it "renders a visible Send button wired to the form submit path" do
+      login_as owner, scope: :user
+
+      get "/"
+
+      expect(response).to have_http_status(:ok)
+      expect(response.body).to include('id="send"')
+      expect(response.body).to match(/<button\b[^>]*type="submit"[^>]*id="send"/)
+      expect(response.body).to include('data-action="submit->bento-chat#send"')
+    end
+
     it "server-renders history as terminal lines and skips system rows" do
       tenancy do
         create(:bento_message, business: business, role: "user", user_id: owner.id, content: "bento, resumo do dia")

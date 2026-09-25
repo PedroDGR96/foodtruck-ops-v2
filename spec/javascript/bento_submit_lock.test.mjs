@@ -163,3 +163,28 @@ test("a hanging media permission prompt times out and clears the pending flag", 
   await pending;
   assert.equal(h.recordingPending, false);
 });
+
+test("the visible Send button is disabled while a request is in flight and released on settle", async () => {
+  context.fetch = (url, opts) => new Promise((resolve, reject) => {
+    opts.signal.addEventListener("abort", () => reject(new Error("AbortError")));
+  });
+  const button = target();
+  const h = harness({ requestTimeoutMs: 5, sendButtonElement: button, inputTarget: target({ value: "oi", disabled: false }) });
+  h.send({ preventDefault() {} });
+  assert.equal(button.disabled, true);
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(button.disabled, false);
+  assert.equal(h.inputTarget.disabled, false);
+});
+
+test("the Send button mirrors the stale-lock heal on a disabled line", async () => {
+  let posted = null;
+  context.fetch = async (url, opts) => { posted = opts; return { ok: true, json: async () => ({}) }; };
+  const button = target({ disabled: true });
+  const h = harness({ chatAbortController: null, uploadingImage: false, sendButtonElement: button, inputTarget: target({ value: "oi", disabled: true }) });
+  h.send({ preventDefault() {} });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(button.disabled, false);
+  assert.equal(h.inputTarget.disabled, false);
+  assert.ok(posted);
+});

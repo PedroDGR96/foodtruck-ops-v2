@@ -11,7 +11,7 @@ const context = vm.createContext({
   Blob,
   Controller: class {},
   console,
-  document: { querySelector: () => ({ content: "" }), visibilityState: "visible" },
+  document: { querySelector: () => ({ content: "" }), visibilityState: "visible", getElementById: () => null },
   URL,
   fetch: async () => ({ ok: true, json: async () => ({ text: "Bento, status" }) }),
   navigator: {},
