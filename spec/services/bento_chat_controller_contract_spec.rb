@@ -128,9 +128,10 @@ RSpec.describe "Bento chat image upload contract" do
     expect(source).to include("await this.audioCtx.resume()")
     expect(source).to include("playTestTone()")
     expect(source).to include("playHtmlAudioFallback()")
-    expect(source).to include("Web Audio indisponível — tentando HTMLAudio")
     expect(source.scan("playNativeTestTone()").length).to be >= 2
     expect(source).to include("if (!played)")
+    expect(source).to include("HTMLAudio indisponível — tentando Web Audio")
+    expect(source.scan("await this.playNativeTestTone()").length).to be >= 1
     expect(source).to include("toneWavDataUrl()")
     expect(source).to include("data:audio/wav;base64,")
     expect(source).to include("this.setAudioState(\"TTS local indisponível\")")
@@ -141,14 +142,17 @@ RSpec.describe "Bento chat image upload contract" do
     expect(source).to include("const generation = ++this.soundGeneration")
     expect(source.scan("generation !== this.soundGeneration").length).to be >= 4
     expect(source).to include("this.stopAudioSource()")
+    expect(source).to include("window.URL.createObjectURL(blob)")
+    expect(source).to include("window.URL.revokeObjectURL(this.speechUrl)")
+    expect(source.scan("await audio.play()").length).to be >= 1
     expect(source).to include("source.start()")
     expect(source).to include("this.audioGain.gain.value = this.soundMuted ? 0 : this.soundVolume")
     expect(source).to include("this.soundStateTarget.textContent")
   end
 
-  it "lets the sound feature load data: media despite the otherwise strict CSP" do
+  it "lets the sound feature load data: and blob media despite the otherwise strict CSP" do
     expect(csp).to include("policy.default_src :self")
-    expect(csp).to include("policy.media_src :self, :data")
+    expect(csp).to include("policy.media_src :self, :data, :blob")
   end
 
   it "exposes a distinct turn-based Call option with explicit phases and no ambient capture" do

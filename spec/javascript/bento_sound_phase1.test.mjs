@@ -55,6 +55,8 @@ function harness(overrides = {}) {
     setAudioState(state) { h.audioState = state; },
     setSoundPlaybackState(target, loading) { if (target) target.disabled = loading; },
     stopSpeaking: Controller.prototype.stopSpeaking,
+    playSpeechMedia: async () => false,
+    releaseSpeechElement() {},
     consoleLine() {}
   }, overrides);
   return h;
@@ -176,24 +178,26 @@ function audioContext(state = "running") {
 }
 
 test("pending playback is invalidated by disable", async () => {
+  context.window.AudioContext = class {};
   let resolveFetch;
   let started = 0;
   context.fetch = () => new Promise((resolve) => { resolveFetch = resolve; });
   const h = harness({ soundEnabled: true, audioCtx: audioContext() });
   const pending = h.speak("old");
   h.toggleSound();
-  resolveFetch({ ok: true, arrayBuffer: async () => new ArrayBuffer(0) });
+  resolveFetch({ ok: true, blob: async () => ({ arrayBuffer: async () => new ArrayBuffer(0) }) });
   await pending;
   assert.equal(started, 0);
 });
 
 test("late decode and overlapping replies are rejected or superseded", async () => {
+  context.window.AudioContext = class {};
   let resolveBuffer;
   let started = 0;
   const audio = audioContext();
   const originalCreate = audio.createBufferSource;
   audio.createBufferSource = () => { const source = originalCreate(); const start = source.start; source.start = () => { started += 1; start.call(source); }; return source; };
-  context.fetch = async () => ({ ok: true, arrayBuffer: () => new Promise((resolve) => { resolveBuffer = resolve; }) });
+  context.fetch = async () => ({ ok: true, blob: async () => ({ arrayBuffer: () => new Promise((resolve) => { resolveBuffer = resolve; }) }), arrayBuffer: async () => new ArrayBuffer(0) });
   const late = harness({ soundEnabled: true, audioCtx: audio });
   const pending = late.speak("late");
   await new Promise((resolve) => setImmediate(resolve));
@@ -207,13 +211,13 @@ test("late decode and overlapping replies are rejected or superseded", async () 
   context.fetch = () => {
     fetchCalls += 1;
     if (fetchCalls === 1) return new Promise((resolve) => { resolveFirst = resolve; });
-    return Promise.resolve({ ok: true, arrayBuffer: async () => new ArrayBuffer(0) });
+    return Promise.resolve({ ok: true, blob: async () => ({ arrayBuffer: async () => new ArrayBuffer(0) }), arrayBuffer: async () => new ArrayBuffer(0) });
   };
   const overlap = harness({ soundEnabled: true, audioCtx: audio });
   const first = overlap.speak("first");
   const second = overlap.speak("second");
   await second;
-  resolveFirst({ ok: true, arrayBuffer: async () => new ArrayBuffer(0) });
+  resolveFirst({ ok: true, blob: async () => ({ arrayBuffer: async () => new ArrayBuffer(0) }), arrayBuffer: async () => new ArrayBuffer(0) });
   await first;
   assert.equal(started, 1);
 });

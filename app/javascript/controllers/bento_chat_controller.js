@@ -868,28 +868,15 @@ export default class extends Controller {
       this.setAudioState("som mudo")
       return false
     }
-    this.setAudioState("teste clicado")
+    this.setAudioState(`teste clicado (vol ${this.soundVolume}, ctx ${this.audioCtx?.state ?? "none"})`)
     this.setSoundPlaybackState(this.soundTestTarget, true)
-    const unlocked = await this.unlock()
-    let played
-    if (unlocked) {
-      // Primary path: Web Audio. Do NOT probe the native element first —
-      // engines with a strict media CSP block data: URLs and flash a fake
-      // "falhou" even though the tone is about to play fine.
+    // Media elements are the output path proven audible on this box, so the
+    // test tries them first; Web Audio is only the fallback.
+    let played = await this.playNativeTestTone()
+    if (!played) {
+      this.setAudioState("HTMLAudio indisponível — tentando Web Audio")
       played = await this.playTestTone()
-      if (!played) {
-        this.setAudioState("Web Audio indisponível — tentando HTMLAudio")
-        played = await this.playNativeTestTone()
-      }
-    } else {
-      // AudioContext refused by autoplay policy: media elements still play,
-      // so they are the escape hatch here, not the probe.
-      this.setAudioState("áudio bloqueado — tentando HTMLAudio")
-      played = await this.playNativeTestTone()
-      if (!played) {
-        this.setAudioState("HTMLAudio falhou — usando Web Audio")
-        played = await this.playTestTone()
-      }
+      if (!played) this.setAudioState("áudio sem saída disponível")
     }
     this.setSoundPlaybackState(this.soundTestTarget, false)
     return played
@@ -907,7 +894,7 @@ export default class extends Controller {
     }
     try {
       const audio = new AudioConstructor(this.toneWavDataUrl())
-      audio.volume = this.soundMuted ? 0 : this.soundVolume
+      audio.volume = this.soundMuted ? 0 : Math.max(this.soundVolume, 0.5)
       audio.onended = () => {
         if (this.testToneElement === audio) this.testToneElement = null
         this.setAudioState("tone ended")
@@ -1016,6 +1003,7 @@ export default class extends Controller {
       try { this.bufferSource.stop() } catch (_) {}
       this.bufferSource = null
     }
+    this.releaseSpeechElement()
     this.stopTestTone()
   }
 
@@ -2230,19 +2218,6 @@ export default class extends Controller {
     }
     const generation = ++this.soundGeneration
     this.stopAudioSource()
-    // Grab the playback context up front, while any user gesture that drove
-    // this call is still active: a fresh context created inside a gesture is
-    // what actually renders (see ensurePlaybackContext heart surgery note).
-    const ctx = await this.ensurePlaybackContext()
-    if (generation !== this.soundGeneration || !this.soundEnabled || this.soundMuted) {
-      this.setSoundPlaybackState(controlTarget, false)
-      return
-    }
-    if (!ctx) {
-      this.setAudioState("toque para liberar o som")
-      this.setSoundPlaybackState(controlTarget, false)
-      return
-    }
     const controller = new (window.AbortController || AbortController)()
     const timeout = setTimeout(() => controller.abort(), this.requestTimeoutMs || 120000)
     try {
@@ -2253,8 +2228,18 @@ export default class extends Controller {
         if (!this.covert) this.consoleLine(`[audio] sem som (HTTP ${response.status})`, "err")
         return
       }
-      const buffer = await response.arrayBuffer()
+      const blob = await response.blob()
       if (generation !== this.soundGeneration || !this.soundEnabled || this.soundMuted) return
+      // Media elements are the output path proven audible on this box, so
+      // voice plays through one; the Web Audio decode is only the fallback.
+      if (await this.playSpeechMedia(blob, generation)) return
+      const buffer = await blob.arrayBuffer()
+      const ctx = await this.ensurePlaybackContext()
+      if (generation !== this.soundGeneration || !this.soundEnabled || this.soundMuted) return
+      if (!ctx) {
+        this.setAudioState("toque para liberar o som")
+        return
+      }
       const audio = await ctx.decodeAudioData(buffer)
       if (generation !== this.soundGeneration || !this.soundEnabled || this.soundMuted) return
       this.stopAudioSource()
@@ -2288,6 +2273,47 @@ export default class extends Controller {
     } finally {
       clearTimeout(timeout)
       this.setSoundPlaybackState(controlTarget, false)
+    }
+  }
+
+  async playSpeechMedia(blob, generation) {
+    const AudioConstructor = window.Audio || window.HTMLAudioElement
+    if (!AudioConstructor) return false
+    const url = window.URL.createObjectURL(blob)
+    const audio = new AudioConstructor(url)
+    audio.volume = this.soundMuted ? 0 : this.soundVolume
+    this.speechElement = audio
+    this.speechUrl = url
+    audio.onended = () => {
+      this.releaseSpeechElement()
+      if (this.callActive) this.setCallPhase("listening")
+      if (generation === this.soundGeneration) this.setAudioState("som pronto")
+    }
+    audio.onerror = () => {
+      this.releaseSpeechElement()
+      if (generation === this.soundGeneration) this.setAudioState("falha no áudio local")
+    }
+    if (this.callActive) this.setCallPhase("speaking")
+    this.setAudioState("som ativo")
+    try {
+      await audio.play()
+      return true
+    } catch (_) {
+      // Not a user gesture, or the element cannot decode: release and let the
+      // caller fall back to the Web Audio decode path.
+      this.releaseSpeechElement()
+      return false
+    }
+  }
+
+  releaseSpeechElement() {
+    if (this.speechElement) {
+      try { this.speechElement.pause() } catch (_) {}
+      this.speechElement = null
+    }
+    if (this.speechUrl) {
+      try { window.URL.revokeObjectURL(this.speechUrl) } catch (_) {}
+      this.speechUrl = null
     }
   }
 
