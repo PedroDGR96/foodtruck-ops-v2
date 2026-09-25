@@ -109,6 +109,21 @@ test("direct Test sound click unlocks a suspended context and starts an audible 
   assert.equal(audio.state, "running");
   assert.equal(audio.oscillator.started, true);
   assert.equal(h.soundTestTarget.disabled, false);
+  assert.match(h.audioState, /tone started/);
+});
+
+test("Testar falls back to a local HTMLAudio tone when Web Audio destination is unavailable", async () => {
+  let fallback = null;
+  context.window.btoa = (value) => Buffer.from(value, "binary").toString("base64");
+  context.window.Audio = class {
+    constructor(src) { this.src = src; fallback = this; }
+    play() { return Promise.resolve(); }
+    pause() {}
+  };
+  const h = harness({ soundEnabled: true, audioCtx: { state: "running", destination: null } });
+  assert.equal(await h.testSound(), true);
+  assert.ok(fallback.src.startsWith("data:audio/wav;base64,"));
+  assert.match(h.audioState, /tone started \(fallback\)/);
 });
 
 test("sound and response controls expose disabled, autoplay, and TTS error states", async () => {
