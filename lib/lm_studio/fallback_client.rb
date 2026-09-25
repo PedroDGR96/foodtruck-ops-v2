@@ -18,8 +18,8 @@ module LmStudio
       "qwen3.8-9b-distill-uncensored-heretic"
     ].freeze
     DEFAULT_FALLBACK_MODELS = [
-      "qwen3.8-9b-heretic-uncensored-nvfp4@http://192.168.0.85:1234",
-      "qwen3.8-9b-distill-uncensored-heretic@http://192.168.0.245:1234"
+      "qwen3.8-9b-distill-uncensored-heretic@http://192.168.0.245:1234",
+      "qwen3.8-9b-heretic-uncensored-nvfp4@http://192.168.0.85:1234"
     ].join(",").freeze
 
     attr_reader :spares
