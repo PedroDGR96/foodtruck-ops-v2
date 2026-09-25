@@ -784,18 +784,25 @@ export default class extends Controller {
       if (!this.covert) this.consoleLine("[audio] ative a saída de som primeiro", "err")
       return false
     }
+    if (this.soundMuted) {
+      this.setAudioState("som mudo")
+      return false
+    }
+    this.setAudioState("teste clicado")
     this.setSoundPlaybackState(this.soundTestTarget, true)
     if (!await this.unlock()) {
       this.setSoundPlaybackState(this.soundTestTarget, false)
       return false
     }
+    this.setAudioState("áudio desbloqueado")
     const played = this.playTestTone()
     this.setSoundPlaybackState(this.soundTestTarget, false)
     return played
   }
 
   playTestTone() {
-    if (!this.audioCtx) return false
+    if (!this.audioCtx || !this.audioCtx.destination) return this.playHtmlAudioFallback()
+    if (this.soundMuted) return false
     const now = Number.isFinite(this.audioCtx.currentTime) ? this.audioCtx.currentTime : 0
     try {
       const oscillator = this.audioCtx.createOscillator()
@@ -812,23 +819,77 @@ export default class extends Controller {
       oscillator.onended = () => {
         if (this.testToneOscillator === oscillator) this.testToneOscillator = null
         if (this.testToneGain === gain) this.testToneGain = null
-        this.setAudioState("som pronto")
+        this.setAudioState("tone ended")
       }
       oscillator.start(now)
       oscillator.stop(now + 0.25)
-      this.setAudioState("teste de som")
+      this.setAudioState("tone started")
       return true
     } catch (_) {
       this.stopTestTone()
-      this.setAudioState("falha no teste de som")
+      return this.playHtmlAudioFallback()
+    }
+  }
+
+  playHtmlAudioFallback() {
+    const AudioConstructor = window.Audio || window.HTMLAudioElement
+    if (!AudioConstructor) {
+      this.setAudioState("áudio indisponível")
       return false
     }
+    try {
+      const audio = new AudioConstructor(this.toneWavDataUrl())
+      audio.volume = this.soundMuted ? 0 : this.soundVolume
+      audio.onended = () => {
+        if (this.testToneElement === audio) this.testToneElement = null
+        this.setAudioState("tone ended")
+      }
+      audio.onerror = () => this.setAudioState("fallback de áudio falhou")
+      this.testToneElement = audio
+      const playback = audio.play()
+      playback?.then?.(() => this.setAudioState("tone started (fallback)"))
+      playback?.catch?.(() => this.setAudioState("áudio bloqueado — toque novamente"))
+      return true
+    } catch (_) {
+      this.setAudioState("fallback de áudio indisponível")
+      return false
+    }
+  }
+
+  toneWavDataUrl(frequency = 660, duration = 0.25, sampleRate = 8000) {
+    const sampleCount = Math.floor(sampleRate * duration)
+    const data = new Uint8Array(44 + sampleCount * 2)
+    const view = new DataView(data.buffer)
+    const write = (offset, value) => [...value].forEach((char, index) => view.setUint8(offset + index, char.charCodeAt(0)))
+    write(0, "RIFF")
+    view.setUint32(4, 36 + sampleCount * 2, true)
+    write(8, "WAVEfmt ")
+    view.setUint32(16, 16, true)
+    view.setUint16(20, 1, true)
+    view.setUint16(22, 1, true)
+    view.setUint32(24, sampleRate, true)
+    view.setUint32(28, sampleRate * 2, true)
+    view.setUint16(32, 2, true)
+    view.setUint16(34, 16, true)
+    write(36, "data")
+    view.setUint32(40, sampleCount * 2, true)
+    for (let index = 0; index < sampleCount; index += 1) {
+      const sample = Math.sin(2 * Math.PI * frequency * index / sampleRate) * Math.max(this.soundVolume, 0.001) * 32767
+      view.setInt16(44 + index * 2, sample, true)
+    }
+    let binary = ""
+    for (let index = 0; index < data.length; index += 0x8000) binary += String.fromCharCode(...data.subarray(index, index + 0x8000))
+    return `data:audio/wav;base64,${window.btoa(binary)}`
   }
 
   stopTestTone() {
     if (this.testToneOscillator) {
       try { this.testToneOscillator.stop() } catch (_) {}
       this.testToneOscillator = null
+    }
+    if (this.testToneElement) {
+      try { this.testToneElement.pause(); this.testToneElement.src = "" } catch (_) {}
+      this.testToneElement = null
     }
     this.testToneGain = null
   }
