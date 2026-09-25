@@ -15,7 +15,7 @@ import { Controller } from "@hotwired/stimulus"
 // Assistant replies may carry an `@file:name` / `@fim` block; the client
 // downloads the produced file and clips the block out of display and speech.
 export default class extends Controller {
-  static targets = ["log", "form", "input", "attach", "mic", "mode", "camera", "cameraPanel", "cameraPreview", "cameraSnapshot", "audioToggle", "callIndicator", "lookRequest", "lookCountdown", "autoLook", "autoLookInterval", "soundToggle", "soundMute", "soundVolume", "soundState", "soundTest", "playResponse", "callButton", "callPanel", "callState", "callRecording", "callListening", "callSpeaking", "callMute", "callStop", "callHear", "houseMode", "houseWakeWord", "houseVadThreshold", "houseSilence", "houseStart", "houseState", "houseIndicator", "housePanic"]
+  static targets = ["log", "form", "input", "attach", "mic", "mode", "camera", "cameraPanel", "cameraPreview", "cameraSnapshot", "audioToggle", "callIndicator", "lookRequest", "lookCountdown", "autoLook", "autoLookInterval", "soundToggle", "soundMute", "soundVolume", "soundState", "soundTest", "playResponse", "callButton", "callPanel", "callState", "callRecording", "callListening", "callSpeaking", "callMute", "callStop", "callHear", "clearHistory", "stealthToggle", "houseMode", "houseWakeWord", "houseVadThreshold", "houseSilence", "houseStart", "houseState", "houseIndicator", "housePanic"]
 
   connect() {
     this.host = this.formTarget.dataset.host || "user@bento"
@@ -33,6 +33,10 @@ export default class extends Controller {
     this.logTarget.querySelectorAll(".ln[data-bento-id]")
       .forEach((el) => this.rendered.add(el.dataset.bentoId))
     this.attempts = 0
+    this.historyGeneration = 0
+    this.historyReloadPending = false
+    this.historyReloadAbortController = null
+    this.reconcileAbortController = null
     this.cameraGeneration = 0
     this.cameraPending = false
     this.recordingGeneration = 0
@@ -47,6 +51,7 @@ export default class extends Controller {
     this.soundMuted = this.loadSoundMuted()
     this.soundVolume = this.loadSoundVolume()
     this.soundGeneration = 0
+    this.stealthMode = this.loadStealthMode()
     this.callActive = false
     this.callMuted = false
     this.callPhase = "ready"
@@ -72,8 +77,8 @@ export default class extends Controller {
     this.pagehideHandler = () => this.panicStop()
     window.addEventListener("pagehide", this.pagehideHandler)
     this.visibilityHandler = () => {
-      if (document.visibilityState === "visible") this.reconcile()
-      else this.stopCall()
+      if (document.visibilityState === "visible") this.reloadLatestHistory()
+      else this.panicStop()
     }
     document.addEventListener("visibilitychange", this.visibilityHandler)
     // The reply audio plays through an AudioContext; browsers only run it
@@ -101,7 +106,9 @@ export default class extends Controller {
     this.setCallState(false)
     this.setHouseState()
     this.setAudioState(this.soundEnabled ? "som pronto após interação" : "som off")
+    this.setStealthState()
     this.scrollBottom()
+    this.reloadLatestHistory()
   }
 
   disconnect() {
@@ -164,6 +171,7 @@ export default class extends Controller {
   }
 
   panicStop() {
+    this.invalidateHistoryRequests()
     this.stopCall()
     this.stopCamera()
     this.clearAutoLook()
@@ -486,6 +494,113 @@ export default class extends Controller {
       return
     }
     this.speak(this.lastResponseText, { prompt: "play-response" })
+  }
+
+  loadStealthMode() {
+    try {
+      return window.localStorage.getItem("bento-stealth-mode") === "1"
+    } catch (_) {
+      return false
+    }
+  }
+
+  toggleStealthMode() {
+    this.stealthMode = !this.stealthMode
+    try {
+      window.localStorage.setItem("bento-stealth-mode", this.stealthMode ? "1" : "0")
+    } catch (_) {}
+    this.setStealthState()
+    return this.stealthMode
+  }
+
+  setStealthState() {
+    if (this.stealthToggleTarget) {
+      this.stealthToggleTarget.classList.toggle("active", this.stealthMode)
+      this.stealthToggleTarget.setAttribute("aria-pressed", this.stealthMode ? "true" : "false")
+      this.stealthToggleTarget.textContent = this.stealthMode ? "Stealth on" : "Stealth"
+      this.stealthToggleTarget.title = this.stealthMode ? "mostrar histórico completo" : "mostrar apenas a última resposta"
+    }
+    this.applyHistoryVisibility()
+  }
+
+  applyHistoryVisibility() {
+    if (!this.logTarget) return
+    const lines = Array.from(this.logTarget.querySelectorAll(".ln[data-bento-id]"))
+    const latest = lines.findLast((line) => line.dataset.bentoRole === "assistant") || lines[lines.length - 1]
+    const latestId = latest?.dataset.bentoId
+    lines.forEach((line) => {
+      line.hidden = this.stealthMode && line.dataset.bentoId !== latestId
+    })
+    this.logTarget.querySelectorAll(".pending").forEach((line) => { line.hidden = false })
+  }
+
+  invalidateHistoryRequests() {
+    this.historyGeneration += 1
+    if (this.historyReloadAbortController) {
+      try { this.historyReloadAbortController.abort() } catch (_) {}
+    }
+    this.historyReloadAbortController = null
+    if (this.reconcileAbortController) {
+      try { this.reconcileAbortController.abort() } catch (_) {}
+    }
+    this.reconcileAbortController = null
+    this.historyReloadPending = false
+    this.reconciling = false
+  }
+
+  clearVisibleHistory() {
+    if (!window.confirm("Limpar somente o histórico visível? O histórico do servidor será preservado.")) return false
+    this.invalidateHistoryRequests()
+    this.logTarget.querySelectorAll(".ln").forEach((line) => line.remove())
+    this.lastResponseText = ""
+    this.attempts = 0
+    clearTimeout(this.timeout)
+    this.applyHistoryVisibility()
+    return true
+  }
+
+  async reloadLatestHistory() {
+    if (this.historyReloadPending) return false
+    const generation = this.historyGeneration
+    const controller = new window.AbortController()
+    this.historyReloadAbortController = controller
+    this.historyReloadPending = true
+    try {
+      const response = await fetch("/v1/chat/messages", { signal: controller.signal })
+      if (!response.ok || controller.signal.aborted || generation !== this.historyGeneration) return false
+      const rows = await response.json()
+      if (controller.signal.aborted || generation !== this.historyGeneration) return false
+      this.mergeLatestHistory(rows)
+      this.synced = true
+      this.attempts = 0
+      this.applyHistoryVisibility()
+      return true
+    } catch (_) {
+      return false
+    } finally {
+      if (this.historyReloadAbortController === controller) this.historyReloadAbortController = null
+      this.historyReloadPending = false
+    }
+  }
+
+  mergeLatestHistory(rows) {
+    const visibleIds = new Set(Array.from(this.logTarget.querySelectorAll(".ln[data-bento-id]")).map((line) => line.dataset.bentoId))
+    let lastVisibleIndex = -1
+    rows.forEach((row, index) => {
+      if (visibleIds.has(row.id)) lastVisibleIndex = index
+    })
+    let changed = false
+    let lastNewAssistant = null
+    rows.slice(lastVisibleIndex + 1).forEach((row) => {
+      if (!this.rendered.has(row.id)) {
+        if (!this.covert) this.renderRow(row)
+        changed = true
+        if (row.role === "assistant") lastNewAssistant = row
+      }
+      this.rendered.add(row.id)
+    })
+    rows.forEach((row) => this.rendered.add(row.id))
+    return { changed, lastNewAssistant }
   }
 
   loadSoundEnabled() {
@@ -1308,11 +1423,15 @@ export default class extends Controller {
 
   async reconcile() {
     if (this.reconciling) return false
+    const generation = this.historyGeneration
+    const controller = new window.AbortController()
+    this.reconcileAbortController = controller
     this.reconciling = true
     try {
-      const response = await fetch("/v1/chat/messages")
-      if (!response.ok) return false
+      const response = await fetch("/v1/chat/messages", { signal: controller.signal })
+      if (!response.ok || controller.signal.aborted || generation !== this.historyGeneration) return false
       const rows = await response.json()
+      if (controller.signal.aborted || generation !== this.historyGeneration) return false
 
       const last = rows[rows.length - 1]
       const orphan = Boolean(last && last.role === "user")
@@ -1349,15 +1468,7 @@ export default class extends Controller {
         return true
       }
 
-      let changed = false
-      let lastNewAssistant = null
-      rows.forEach((row) => {
-        if (this.rendered.has(row.id)) return
-        changed = true
-        this.renderRow(row)
-        this.rendered.add(row.id)
-        if (row.role === "assistant") lastNewAssistant = row
-      })
+      const { changed, lastNewAssistant } = this.mergeLatestHistory(rows)
 
       if (orphan) {
         if (this.attempts === 0) this.showPending("[worker] aguardando upstream…")
@@ -1379,9 +1490,13 @@ export default class extends Controller {
         this.speak(this.attachFileBlock(lastNewAssistant, lastNewAssistant.content))
       }
       if (this.houseListeningActive) this.houseTurnBusy = Boolean(orphan)
+      this.applyHistoryVisibility()
       if (changed) this.scrollBottom()
       return true
+    } catch (_) {
+      return false
     } finally {
+      if (this.reconcileAbortController === controller) this.reconcileAbortController = null
       this.reconciling = false
     }
   }

@@ -89,6 +89,8 @@ body {
 #sound-toggle, #sound-mute, #sound-test { background: transparent; border: 1px solid #0a3d1f; border-radius: 4px; color: #7fd9a2; font-size: 13px; line-height: 1; padding: 4px 6px; cursor: pointer; flex: 0 0 auto; }
 #sound-toggle.active { border-color: #00ff66; color: #00ff66; }
 .sound-state { color: #3fd07f; font-size: 11px; white-space: nowrap; }
+#clear-history, #stealth-toggle { background: transparent; border: 1px solid #0a3d1f; border-radius: 4px; color: #7fd9a2; font: inherit; font-size: 11px; line-height: 1; padding: 4px 6px; cursor: pointer; flex: 0 0 auto; }
+#stealth-toggle.active { border-color: #00ff66; color: #00ff66; }
 #soundVolume { width: 72px; accent-color: #00ff66; }
 #call { background: transparent; border: 1px solid #0a3d1f; border-radius: 4px; color: #7fd9a2; font-size: 16px; line-height: 1; padding: 4px 8px; cursor: pointer; flex: 0 0 auto; }
 #call.active { border-color: #00ff66; color: #00ff66; }

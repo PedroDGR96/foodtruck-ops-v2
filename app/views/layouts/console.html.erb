@@ -93,10 +93,16 @@
       <input type="range" id="soundVolume" min="0" max="1" step="0.05" value="0.5" data-bento-chat-target="soundVolume"
              aria-label="volume da saída de som" data-action="input->bento-chat#setSoundVolume">
       <span class="sound-state" data-bento-chat-target="soundState">som off</span>
-      <button type="button" id="sound-test" data-bento-chat-target="soundTest"
-              aria-label="testar som" title="testar som"
-              data-action="click->bento-chat#testSound">testar</button>
-      <button type="button" id="play-response" data-bento-chat-target="playResponse"
+       <button type="button" id="sound-test" data-bento-chat-target="soundTest"
+               aria-label="testar som" title="testar som"
+               data-action="click->bento-chat#testSound">testar</button>
+       <button type="button" id="clear-history" data-bento-chat-target="clearHistory"
+               aria-label="limpar histórico visível" title="limpar somente a visão atual"
+               data-action="click->bento-chat#clearVisibleHistory">limpar histórico visível</button>
+       <button type="button" id="stealth-toggle" data-bento-chat-target="stealthToggle"
+               aria-label="ativar modo stealth" aria-pressed="false" title="mostrar apenas a última resposta"
+               data-action="click->bento-chat#toggleStealthMode">Stealth</button>
+       <button type="button" id="play-response" data-bento-chat-target="playResponse"
               aria-label="ouvir última resposta" title="ouvir última resposta"
               data-action="click->bento-chat#playLastResponse">ouvir resposta</button>
       <button type="button" id="mic" data-bento-chat-target="mic"
