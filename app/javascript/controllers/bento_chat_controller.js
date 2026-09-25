@@ -790,18 +790,61 @@ export default class extends Controller {
     }
     this.setAudioState("teste clicado")
     this.setSoundPlaybackState(this.soundTestTarget, true)
-    if (!await this.unlock()) {
-      this.setSoundPlaybackState(this.soundTestTarget, false)
-      return false
+    const unlocked = await this.unlock()
+    if (!unlocked) this.setAudioState("áudio bloqueado — tentando HTMLAudio")
+    const nativePlayed = await this.playNativeTestTone()
+    let played = nativePlayed
+    if (!played) {
+      this.setAudioState("HTMLAudio falhou — usando Web Audio")
+      played = this.playTestTone()
     }
-    this.setAudioState("áudio desbloqueado")
-    const played = this.playTestTone()
     this.setSoundPlaybackState(this.soundTestTarget, false)
     return played
   }
 
+  async playNativeTestTone() {
+    if (this.soundMuted) {
+      this.setAudioState("som mudo")
+      return false
+    }
+    const AudioConstructor = window.Audio || window.HTMLAudioElement
+    if (!AudioConstructor) {
+      this.setAudioState("HTMLAudio indisponível")
+      return false
+    }
+    try {
+      const audio = new AudioConstructor(this.toneWavDataUrl())
+      audio.volume = this.soundMuted ? 0 : this.soundVolume
+      audio.onended = () => {
+        if (this.testToneElement === audio) this.testToneElement = null
+        this.setAudioState("tone ended")
+      }
+      audio.onerror = () => this.setAudioState("HTMLAudio falhou")
+      this.testToneElement = audio
+      const playback = audio.play()
+      if (!playback?.then) {
+        this.setAudioState("tone started (native)")
+        return true
+      }
+      try {
+        await playback
+        this.setAudioState("tone started (native)")
+        return true
+      } catch (_) {
+        this.setAudioState("HTMLAudio play rejeitou")
+        return false
+      }
+    } catch (_) {
+      this.setAudioState("HTMLAudio indisponível")
+      return false
+    }
+  }
+
   playTestTone() {
-    if (!this.audioCtx || !this.audioCtx.destination) return this.playHtmlAudioFallback()
+    if (!this.audioCtx || !this.audioCtx.destination) {
+      this.setAudioState("Web Audio indisponível")
+      return false
+    }
     if (this.soundMuted) return false
     const now = Number.isFinite(this.audioCtx.currentTime) ? this.audioCtx.currentTime : 0
     try {
@@ -823,37 +866,17 @@ export default class extends Controller {
       }
       oscillator.start(now)
       oscillator.stop(now + 0.25)
-      this.setAudioState("tone started")
+      this.setAudioState("tone started (web audio)")
       return true
     } catch (_) {
       this.stopTestTone()
-      return this.playHtmlAudioFallback()
+      this.setAudioState("Web Audio falhou")
+      return false
     }
   }
 
   playHtmlAudioFallback() {
-    const AudioConstructor = window.Audio || window.HTMLAudioElement
-    if (!AudioConstructor) {
-      this.setAudioState("áudio indisponível")
-      return false
-    }
-    try {
-      const audio = new AudioConstructor(this.toneWavDataUrl())
-      audio.volume = this.soundMuted ? 0 : this.soundVolume
-      audio.onended = () => {
-        if (this.testToneElement === audio) this.testToneElement = null
-        this.setAudioState("tone ended")
-      }
-      audio.onerror = () => this.setAudioState("fallback de áudio falhou")
-      this.testToneElement = audio
-      const playback = audio.play()
-      playback?.then?.(() => this.setAudioState("tone started (fallback)"))
-      playback?.catch?.(() => this.setAudioState("áudio bloqueado — toque novamente"))
-      return true
-    } catch (_) {
-      this.setAudioState("fallback de áudio indisponível")
-      return false
-    }
+    return this.playNativeTestTone()
   }
 
   toneWavDataUrl(frequency = 660, duration = 0.25, sampleRate = 8000) {
