@@ -235,7 +235,10 @@ CREATE TABLE public.bento_messages (
     model character varying,
     created_at timestamp(6) without time zone NOT NULL,
     updated_at timestamp(6) without time zone NOT NULL,
-    sync_sequence bigint DEFAULT nextval('public.bento_message_sync_sequence'::regclass) NOT NULL
+    sync_sequence bigint DEFAULT nextval('public.bento_message_sync_sequence'::regclass) NOT NULL,
+    generation_status character varying,
+    generation_error text,
+    original_message_id uuid
 );
 
 ALTER TABLE ONLY public.bento_messages FORCE ROW LEVEL SECURITY;
@@ -610,6 +613,13 @@ CREATE INDEX index_bento_messages_on_created_at_and_sync_sequence ON public.bent
 
 
 --
+-- Name: index_bento_messages_on_original_message_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX index_bento_messages_on_original_message_id ON public.bento_messages USING btree (original_message_id) WHERE (original_message_id IS NOT NULL);
+
+
+--
 -- Name: index_bento_messages_on_user_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -889,6 +899,7 @@ CREATE POLICY tenant_isolation ON public.integration_settings USING ((business_i
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20260925010000'),
 ('20260924010000'),
 ('20260924000003'),
 ('20260924000002'),

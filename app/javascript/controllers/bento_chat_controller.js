@@ -33,6 +33,11 @@ export default class extends Controller {
     this.logTarget.querySelectorAll(".ln[data-bento-id]")
       .forEach((el) => this.rendered.add(el.dataset.bentoId))
     this.attempts = 0
+    // How many 8s repair polls run while a prompt row is still in flight
+    // before the client gives up and asks for a reload. Generation is now
+    // server-side (BentoPromptJob) and survives any browser/network drop, so
+    // this cap is a stale-state safety valve rather than a failure path.
+    this.reconcilePollMax = 225
     this.historyGeneration = 0
     this.historyReloadPending = false
     this.historyReloadAbortController = null
@@ -2352,9 +2357,9 @@ export default class extends Controller {
         if (!this.synced) {
           this.synced = true
           rows.forEach((row) => this.rendered.add(row.id))
-          if (orphan) {
+          if (orphan && orphan.generation_status !== "failed") {
             this.attempts += 1
-            if (this.attempts < 6) this.scheduleReconcile(8000)
+            if (this.attempts < this.reconcilePollMax) this.scheduleReconcile(8000)
           }
           return true
         }
@@ -2364,7 +2369,7 @@ export default class extends Controller {
           this.rendered.add(row.id)
           if (row.role === "assistant") newAssistant = row
         })
-        if (orphan && this.attempts < 6) {
+        if (orphan && orphan.generation_status !== "failed" && this.attempts < this.reconcilePollMax) {
           this.attempts += 1
           this.scheduleReconcile(8000)
         } else {
@@ -2380,15 +2385,25 @@ export default class extends Controller {
       const { changed, lastNewAssistant } = this.mergeLatestHistory(rows)
 
       if (orphan) {
+        const status = last.generation_status
+        if (status === "failed") {
+          // The job exhausted its retries upstream; show the real reason
+          // instead of leaving the prompt hanging or telling the user to
+          // reload into the void.
+          this.dropPending()
+          this.appendLine("err", "", `resposta interrompida: ${last.generation_error || "falha na geração"}`)
+          this.attempts = 0
+          return true
+        }
         if (this.attempts === 0) this.showPending("[worker] aguardando upstream…")
         else this.showPending("[worker] reconectando…")
         this.attempts += 1
-        if (this.attempts < 6) {
+        if (this.attempts < this.reconcilePollMax) {
           this.scheduleReconcile(8000)
         } else {
           this.attempts = 999
           this.dropPending()
-          this.appendLine("dim", "", "resposta interrompida — recarregue a página para continuar")
+          this.appendLine("dim", "", "o processamento demorou — recarregue a página para continuar")
         }
       } else {
         this.dropPending()

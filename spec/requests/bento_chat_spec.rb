@@ -283,6 +283,23 @@ RSpec.describe "BentoChat", type: :request do
     end
   end
 
+  # Runs the prompt job for the current enqueued BentoPromptJob in-place
+  # (bypassing the test-adapter queue so any SpeakJob it enqueues stays in the
+  # queue and can be asserted). The job wraps itself in the tenant, so this is
+  # safe outside Sidekiq. Defined at the top describe so every chat spec runs
+  # the job the same post-202 way.
+  def run_prompt_job!
+    entry = enqueued_jobs.find { |job| job[:job] == BentoPromptJob }
+    raise "no BentoPromptJob enqueued" unless entry
+
+    # Deserialize exactly like Sidekiq would: enqueued_jobs stores the
+    # serialized argument form (with _aj_symbol_keys/_aj_ruby2_keywords
+    # metadata), and passing that straight into perform would leak the
+    # bookkeeping keys into the payload the adapter sees.
+    args = ActiveJob::Arguments.deserialize(entry[:args])
+    BentoPromptJob.new.perform(*args)
+  end
+
   describe "POST /v1/chat/completions" do
     it "rejects unauthenticated requests" do
       post "/v1/chat/completions",
@@ -292,47 +309,54 @@ RSpec.describe "BentoChat", type: :request do
       expect(response).to have_http_status(:unauthorized)
     end
 
-    it "defaults absent mode to smart in the request context" do
+    it "defaults absent mode to smart when enqueuing the prompt job" do
       mock = LmStudio::MockClient.new
       LmStudio::Registry.register(:lm_studio, mock)
       allow(Current).to receive(:chat_mode=).and_call_original
       login_as owner, scope: :user
 
+      clear_enqueued_jobs
       post "/v1/chat/completions",
            params: { model: "bento-mvp", messages: [ { role: "user", content: "oi" } ] },
            as: :json
 
-      expect(response).to have_http_status(:ok)
+      expect(response).to have_http_status(:accepted)
       expect(Current).to have_received(:chat_mode=).with("smart")
+      expect(enqueued_jobs.first[:args].last["chat_mode"]).to eq("smart")
     end
 
-    it "preserves an explicit fast mode in the request context" do
+    it "preserves an explicit fast mode in the enqueued prompt job" do
       mock = LmStudio::MockClient.new
       LmStudio::Registry.register(:lm_studio, mock)
       allow(Current).to receive(:chat_mode=).and_call_original
       login_as owner, scope: :user
 
+      clear_enqueued_jobs
       post "/v1/chat/completions",
            params: { model: "bento-mvp", mode: " FAST ", messages: [ { role: "user", content: "oi rápido" } ] },
            as: :json
 
-      expect(response).to have_http_status(:ok)
+      expect(response).to have_http_status(:accepted)
       expect(Current).to have_received(:chat_mode=).with("fast")
+      expect(enqueued_jobs.first[:args].last["chat_mode"]).to eq("fast")
     end
 
-    it "defaults invalid and blank modes to smart" do
+    it "defaults invalid and blank modes to smart when enqueuing" do
       mock = LmStudio::MockClient.new
       LmStudio::Registry.register(:lm_studio, mock)
       allow(Current).to receive(:chat_mode=).and_call_original
       login_as owner, scope: :user
 
       [ "unknown", "   " ].each do |mode|
+        clear_enqueued_jobs
         post "/v1/chat/completions",
              params: { model: "bento-mvp", mode: mode, messages: [ { role: "user", content: "oi" } ] },
              as: :json
+
+        expect(response).to have_http_status(:accepted)
+        expect(enqueued_jobs.first[:args].last["chat_mode"]).to eq("smart")
       end
 
-      expect(response).to have_http_status(:ok)
       expect(Current).to have_received(:chat_mode=).with("smart").twice
     end
 
@@ -350,11 +374,13 @@ RSpec.describe "BentoChat", type: :request do
       LmStudio::Registry.register(:lm_studio, client)
       login_as owner, scope: :user
 
+      clear_enqueued_jobs
       post "/v1/chat/completions",
            params: { model: "bento-mvp", mode: "fast", messages: [ { role: "user", content: "rápido" } ] },
            as: :json
 
-      expect(response).to have_http_status(:ok)
+      expect(response).to have_http_status(:accepted)
+      run_prompt_job!
       expect(primary.last_payload).to be_nil
       expect(first.last_payload["model"]).to eq("qwen3.8-9b-heretic-uncensored-nvfp4")
       expect(second.last_payload["model"]).to eq("qwen3.8-9b-distill-uncensored-heretic")
@@ -372,12 +398,14 @@ RSpec.describe "BentoChat", type: :request do
       allow(Current).to receive(:chat_mode=).and_call_original
       login_as owner, scope: :user
 
+      clear_enqueued_jobs
       post "/v1/chat/completions",
            params: { model: "bento-mvp", mode: "smart", messages: [ { role: "user", content: "inteligente" } ] },
            as: :json
 
-      expect(response).to have_http_status(:ok)
+      expect(response).to have_http_status(:accepted)
       expect(Current).to have_received(:chat_mode=).with("smart")
+      run_prompt_job!
       expect(primary.last_payload[:model]).to eq("qwen3.8-27b-uncensored-hauhaucs-aggressive-mtp")
       expect(spare.last_payload["model"]).to eq("qwen3.8-9b-heretic-uncensored-nvfp4")
     end
@@ -404,7 +432,7 @@ RSpec.describe "BentoChat", type: :request do
       expect(tenancy { BentoMessage.count }).to eq(0)
     end
 
-    it "runs the full path: save user, splice history + recall, forward to the mock, persist assistant, echo the reply" do
+    it "runs the full path: save user, splice history + recall, enqueue the job, persist the assistant" do
       tenancy do
         create(:bento_message, business: business, role: "user", user_id: owner.id,
                                content: "ontem pedi resumo do deploy", created_at: 1.day.ago)
@@ -424,9 +452,23 @@ RSpec.describe "BentoChat", type: :request do
            },
            as: :json
 
-      expect(response).to have_http_status(:ok)
-      expect(JSON.parse(response.body)).to eq(mock.send(:default_reply))
+      expect(response).to have_http_status(:accepted)
       expect(response.media_type).to eq("application/json")
+      parsed = JSON.parse(response.body)
+      expect(parsed).to have_key("id")
+      expect(parsed["status"]).to eq("queued")
+
+      # A slow reply is the job's problem now, never the browser socket's: the
+      # request has already returned and the row is persisted with a status the
+      # frontend can poll through /messages.
+      tenancy do
+        row = BentoMessage.where(role: "user").order(:created_at).last
+        expect(row.content).to eq("oi bento")
+        expect(row.user_id).to eq(owner.id)
+        expect(row.generation_status).to eq("queued")
+      end
+
+      run_prompt_job!
 
       payload = mock.last_payload
       expect(payload[:model]).to eq("qwen3.8-27b-uncensored-hauhaucs-aggressive-mtp")
@@ -440,7 +482,7 @@ RSpec.describe "BentoChat", type: :request do
       # Bounded window (oldest first), then the current user message last; the
       # just-saved request row is excluded from history so it appears once.
       expect(payload[:messages][1]).to eq({ role: "user", content: "ontem pedi resumo do deploy" })
-      expect(payload[:messages].last).to eq({ "role" => "user", "content" => "oi bento" })
+      expect(payload[:messages].last).to eq({ role: "user", content: "oi bento" })
       contents = payload[:messages][1..].map { |message| message["content"] || message[:content] }
       expect(contents.count("oi bento")).to eq(1)
       # TTS_ENABLED is unset here, so no speech job may be enqueued.
@@ -449,12 +491,12 @@ RSpec.describe "BentoChat", type: :request do
       tenancy do
         user_row = BentoMessage.where(role: "user").order(:created_at).last
         assistant = BentoMessage.where(role: "assistant").order(:created_at).last
-        expect(user_row.content).to eq("oi bento")
-        expect(user_row.user_id).to eq(owner.id)
+        expect(user_row.generation_status).to eq("succeeded")
         expect(assistant.content).to eq("Olá, Pedro! 🌗 Estou de vigia.")
         expect(assistant.reasoning_content).to eq("Retomei a âncora; estou em casa.")
         expect(assistant.model).to eq("qwen3.8-27b-uncensored-hauhaucs-aggressive-mtp")
         expect(assistant.user_id).to be_nil
+        expect(assistant.original_message_id).to eq(user_row.id)
       end
     end
 
@@ -468,11 +510,13 @@ RSpec.describe "BentoChat", type: :request do
         post "/v1/chat/completions",
              params: { model: "bento-mvp", messages: [ { role: "user", content: "oi bento" } ] },
              as: :json
-      end
 
-      expect(response).to have_http_status(:ok)
-      assert_enqueued_jobs 1, only: SpeakJob
-      expect(enqueued_jobs.first[:args]).to eq([ "Olá, Pedro! 🌗 Estou de vigia." ])
+        expect(response).to have_http_status(:accepted)
+        run_prompt_job!
+        assert_enqueued_jobs 1, only: SpeakJob
+        speak = enqueued_jobs.find { |job| job[:job] == SpeakJob }
+        expect(speak[:args]).to eq([ "Olá, Pedro! 🌗 Estou de vigia." ])
+      end
     end
 
     it "persists and speaks the first text fallback answer" do
@@ -500,15 +544,17 @@ RSpec.describe "BentoChat", type: :request do
              as: :json
       end
 
-      expect(response).to have_http_status(:ok)
-      expect(JSON.parse(response.body)).to eq(fallback_reply)
+      expect(response).to have_http_status(:accepted)
+      at_env("1") do
+        run_prompt_job!
+        expect(enqueued_jobs.map { |job| job[:args] }).to include([ "Resposta do fallback" ])
+      end
       expect(primary.last_payload[:model]).to eq(LmStudio::DEFAULT_MODEL)
       expect(spare.last_payload["model"]).to eq("qwen3.8-9b-distill-uncensored-heretic")
       contents = spare.last_payload["messages"].map { |message| message[:content] || message["content"] }
       expect(contents.first).to include("===== MEMÓRIA")
       expect(contents).to include("memória anterior")
       expect(contents).to include("pergunta atual")
-      expect(enqueued_jobs.map { |job| job[:args] }).to include([ "Resposta do fallback" ])
 
       tenancy do
         expect(BentoMessage.where(role: "assistant").last.content).to eq("Resposta do fallback")
@@ -516,7 +562,7 @@ RSpec.describe "BentoChat", type: :request do
       expect(Tenancy.with_business(other_business) { BentoMessage.count }).to eq(0)
     end
 
-    it "passes upstream errors through and persists no assistant row" do
+    it "retries transient upstream failures at the job level and persists no assistant row on the failed attempt" do
       tenancy do
         create(:bento_message, business: business, role: "user", user_id: owner.id, content: "pré-existente")
       end
@@ -525,31 +571,65 @@ RSpec.describe "BentoChat", type: :request do
       LmStudio::Registry.register(:lm_studio, mock)
       login_as owner, scope: :user
 
+      clear_enqueued_jobs
       post "/v1/chat/completions",
            params: { model: "bento-mvp", messages: [ { role: "user", content: "oi bento" } ] },
            as: :json
 
-      expect(response).to have_http_status(:bad_gateway)
-      expect(JSON.parse(response.body)).to eq(error_reply)
+      expect(response).to have_http_status(:accepted)
+      expect(JSON.parse(response.body)["status"]).to eq("queued")
+
+      # The failure is retryable (502), so the job raises for Sidekiq's backoff
+      # re-queue instead of marking the row failed. The browser's fresh 202 is
+      # long gone; the worker owns the retry now.
+      expect { run_prompt_job! }.to raise_error(/upstream HTTP 502/)
 
       tenancy do
         expect(BentoMessage.where(role: "assistant")).to be_empty
-        expect(BentoMessage.where(role: "user").count).to eq(2)
+        user_row = BentoMessage.where(role: "user").order(:created_at).last
+        expect(user_row.generation_status).to eq("running")
       end
     end
 
-    it "passes a non-Hash upstream body through as plain text" do
+    it "fails the row permanently when the upstream returns a non-retryable error" do
+      mock = LmStudio::MockClient.new(reply: { "error" => { "message" => "bad payload" } }, status: 400)
+      LmStudio::Registry.register(:lm_studio, mock)
+      login_as owner, scope: :user
+
+      clear_enqueued_jobs
+      post "/v1/chat/completions",
+           params: { model: "bento-mvp", messages: [ { role: "user", content: "oi bento" } ] },
+           as: :json
+
+      expect(response).to have_http_status(:accepted)
+      expect { run_prompt_job! }.not_to raise_error
+
+      tenancy do
+        user_row = BentoMessage.where(role: "user").order(:created_at).last
+        expect(user_row.generation_status).to eq("failed")
+        expect(user_row.generation_error).to include("HTTP 400")
+        expect(BentoMessage.where(role: "assistant")).to be_empty
+      end
+    end
+
+    it "succeeds with no assistant when the upstream body is not a completion JSON object" do
       mock = LmStudio::MockClient.new(reply: "engines says: later", status: 200)
       LmStudio::Registry.register(:lm_studio, mock)
       login_as owner, scope: :user
 
+      clear_enqueued_jobs
       post "/v1/chat/completions",
            params: { model: "bento-mvp", messages: [ { role: "user", content: "oi" } ] },
            as: :json
 
-      expect(response).to have_http_status(:ok)
-      expect(response.body).to eq("engines says: later")
-      expect(response.media_type).to eq("text/plain")
+      expect(response).to have_http_status(:accepted)
+      run_prompt_job!
+
+      tenancy do
+        user_row = BentoMessage.where(role: "user").order(:created_at).last
+        expect(user_row.generation_status).to eq("succeeded")
+        expect(BentoMessage.where(role: "assistant")).to be_empty
+      end
     end
 
     it "reports 422 when persisting the user row fails, without a 500" do
@@ -583,23 +663,24 @@ RSpec.describe "BentoChat", type: :request do
         image_id = attach_image
         login_as owner, scope: :user
 
+        clear_enqueued_jobs
         post "/v1/chat/completions",
              params: { model: "qwen3.8-9b-distill-uncensored-heretic",
                        messages: [ { role: "user", content: "o que está na foto?" } ],
                        image_id: image_id },
              as: :json
 
-        expect(response).to have_http_status(:ok)
+        expect(response).to have_http_status(:accepted)
+        run_prompt_job!
 
-         payload = mock.last_payload
-         expect(payload[:model]).to eq(LmStudio::DEFAULT_MODEL)
-         last_message = payload[:messages].last
+        payload = mock.last_payload
+        expect(payload[:model]).to eq(LmStudio::DEFAULT_MODEL)
+        last_message = payload[:messages].last
 
-        expect(last_message["role"]).to eq("user")
-        expect(last_message["content"]).to eq([
+        expect(last_message[:role]).to eq("user")
+        expect(last_message[:content]).to eq([
           { type: "text", text: "o que está na foto?" },
-          { type: "image_url",
-            image_url: { url: "data:image/png;base64,#{Base64.strict_encode64(@image_bytes)}" } }
+          { type: "image_url", image_url: { url: "data:image/png;base64,#{Base64.strict_encode64(@image_bytes)}" } }
         ])
 
         tenancy do
@@ -619,12 +700,14 @@ RSpec.describe "BentoChat", type: :request do
         image_id = attach_image
         login_as owner, scope: :user
 
+        clear_enqueued_jobs
         post "/v1/chat/completions",
              params: { model: "qwen3.8-27b-uncensored-hauhaucs-aggressive-mtp", image_id: image_id,
                        messages: [ { role: "user", content: "descreva" } ] },
              as: :json
 
-        expect(response).to have_http_status(:ok)
+        expect(response).to have_http_status(:accepted)
+        run_prompt_job!
         expect(primary.last_payload[:model]).to eq(LmStudio::DEFAULT_MODEL)
         expect(text_only.last_payload).to be_nil
       end
@@ -942,13 +1025,15 @@ RSpec.describe "BentoChat", type: :request do
 
         mock = LmStudio::MockClient.new
         LmStudio::Registry.register(:lm_studio, mock)
+        clear_enqueued_jobs
         post "/v1/chat/completions",
              params: { model: "bento-mvp", image_id: image_id,
                        messages: [ { role: "user", content: "o que você vê?" } ] },
              as: :json
 
-        expect(response).to have_http_status(:ok)
-        image_part = mock.last_payload[:messages].last["content"].last
+        expect(response).to have_http_status(:accepted)
+        run_prompt_job!
+        image_part = mock.last_payload[:messages].last[:content].last
         expect(image_part[:type] || image_part["type"]).to eq("image_url")
         expect(tenancy { BentoMessage.where(role: "user").last.content }).to start_with("[imagem: camera-snapshot.jpg]")
       end
@@ -1091,11 +1176,13 @@ RSpec.describe "BentoChat", type: :request do
       LmStudio::Registry.register(:lm_studio, mock)
       login_as coder, scope: :user
 
+      clear_enqueued_jobs
       post "/v1/chat/completions",
            params: { model: "bento-mvp", messages: [ { role: "user", content: "oi" } ] },
            as: :json
 
-      expect(response).to have_http_status(:ok)
+      expect(response).to have_http_status(:accepted)
+      run_prompt_job!
       expect(mock.last_payload[:messages].first[:content])
         .to include("MODO COBERTO — OPERADOR CODER")
     end
@@ -1113,11 +1200,13 @@ RSpec.describe "BentoChat", type: :request do
       LmStudio::Registry.register(:lm_studio, mock)
       login_as coder, scope: :user
 
+      clear_enqueued_jobs
       post "/v1/chat/completions",
            params: { model: "bento-mvp", messages: [ { role: "user", content: "oi" } ] },
            as: :json
 
-      expect(response).to have_http_status(:ok)
+      expect(response).to have_http_status(:accepted)
+      run_prompt_job!
       payload = mock.last_payload
       system = payload[:messages].first[:content]
 
@@ -1214,14 +1303,13 @@ RSpec.describe "BentoChat", type: :request do
       LmStudio::Registry.register(:lm_studio, mock)
       login_as owner, scope: :user
 
+      clear_enqueued_jobs
       post "/v1/chat/completions",
            params: { model: "bento-mvp", messages: [ { role: "user", content: "estou pensando em tudo" } ] },
            as: :json
 
-      expect(response).to have_http_status(:ok)
-      body = JSON.parse(response.body)
-      expect(body.dig("choices", 0, "message", "content")).to eq("Eu não tenho mais medo do escuro.")
-      expect(body.to_json).not_to include("@belief")
+      expect(response).to have_http_status(:accepted)
+      run_prompt_job!
       tenancy do
         assistant = BentoMessage.where(role: "assistant").order(:created_at).last
         expect(assistant.content).to eq("Eu não tenho mais medo do escuro.")
@@ -1241,13 +1329,13 @@ RSpec.describe "BentoChat", type: :request do
       LmStudio::Registry.register(:lm_studio, mock)
       login_as owner, scope: :user
 
+      clear_enqueued_jobs
       post "/v1/chat/completions",
            params: { model: "bento-mvp", messages: [ { role: "user", content: "oi" } ] },
            as: :json
 
-      expect(response).to have_http_status(:ok)
-      body = JSON.parse(response.body)
-      expect(body.dig("choices", 0, "message", "content")).to eq("")
+      expect(response).to have_http_status(:accepted)
+      run_prompt_job!
       tenancy do
         expect(BentoMessage.where(role: "assistant")).to be_empty
       end
@@ -1259,12 +1347,14 @@ RSpec.describe "BentoChat", type: :request do
       LmStudio::Registry.register(:lm_studio, mock)
       login_as owner, scope: :user
 
+      clear_enqueued_jobs
       post "/v1/chat/memory-mode", params: { mode: "hybrid" }, as: :json
       post "/v1/chat/completions",
            params: { model: "bento-mvp", messages: [ { role: "user", content: "oi" } ] },
            as: :json
 
-      expect(response).to have_http_status(:ok)
+      expect(response).to have_http_status(:accepted)
+      run_prompt_job!
       system = mock.last_payload[:messages].first[:content]
       expect(system).to include("===== CRENÇAS — como eu sou hoje =====")
       expect(system).to include("crenças vivas")

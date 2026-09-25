@@ -1,0 +1,215 @@
+require "rails_helper"
+
+RSpec.describe BentoPromptJob, type: :job do
+  include ActiveJob::TestHelper
+
+  let(:business) { create(:business) }
+  let(:owner) { Tenancy.with_business(business) { create(:user, :owner, business: business) } }
+
+  around do |example|
+    LmStudio::Registry.reset!
+    example.run
+  ensure
+    LmStudio::Registry.reset!
+  end
+
+  def tenancy(&block)
+    Tenancy.with_business(business, &block)
+  end
+
+  def mock_reply(content: "Olá, tudo em ordem.", model: LmStudio::DEFAULT_MODEL)
+    {
+      "id" => "mock-chatcmpl-2",
+      "model" => model,
+      "choices" => [ { "message" => { "role" => "assistant", "content" => content } } ]
+    }
+  end
+
+  def prompt_payload(text = "oi bento")
+    {
+      "model" => "bento-mvp",
+      "messages" => [ { "role" => "user", "content" => text } ],
+      "max_tokens" => 1600,
+      "temperature" => 0.85
+    }
+  end
+
+  def run(business_id, user_message_id, payload: prompt_payload, mode: "smart")
+    described_class.perform_now(business_id, user_message_id, "chat_mode" => mode, "payload" => payload)
+  end
+
+  it "persists the assistant reply, links it to the prompt, and marks the prompt succeeded" do
+    mock = LmStudio::MockClient.new(reply: mock_reply)
+    LmStudio::Registry.register(:lm_studio, mock)
+    user_message = tenancy do
+      BentoMessage.create!(business: business, user: owner, role: "user", content: "oi bento",
+                           generation_status: BentoMessage::GENERATION_QUEUED)
+    end
+    clear_enqueued_jobs
+
+    expect { run(business.id, user_message.id) }.not_to raise_error
+
+    tenancy do
+      user_message.reload
+      assistant = BentoMessage.where(role: "assistant").last
+      expect(user_message.generation_status).to eq("succeeded")
+      expect(user_message.generation_error).to be_nil
+      expect(assistant.content).to eq("Olá, tudo em ordem.")
+      expect(assistant.original_message_id).to eq(user_message.id)
+      expect(assistant.model).to eq(LmStudio::DEFAULT_MODEL)
+    end
+    # TTS_ENABLED unset -> speech must not be enqueued from the job.
+    assert_no_enqueued_jobs only: SpeakJob
+  end
+
+  it "enqueues speech for the freshly persisted assistant when TTS_ENABLED is set" do
+    mock = LmStudio::MockClient.new(reply: mock_reply(content: "Fala aí, chefe."))
+    LmStudio::Registry.register(:lm_studio, mock)
+    user_message = tenancy do
+      BentoMessage.create!(business: business, role: "user", content: "oi", generation_status: "queued")
+    end
+
+    previous = ENV["TTS_ENABLED"]
+    ENV["TTS_ENABLED"] = "1"
+    begin
+      clear_enqueued_jobs
+      run(business.id, user_message.id)
+      assert_enqueued_jobs 1, only: SpeakJob
+      expect(enqueued_jobs.first[:args]).to eq([ "Fala aí, chefe." ])
+    ensure
+      previous.nil? ? ENV.delete("TTS_ENABLED") : ENV["TTS_ENABLED"] = previous
+    end
+  end
+
+  it "keeps everything inside the prompt's own business (RLS isolation)" do
+    other_business = create(:business, name: "Outra Empresa")
+    mock = LmStudio::MockClient.new(reply: mock_reply)
+    LmStudio::Registry.register(:lm_studio, mock)
+    user_message = tenancy do
+      BentoMessage.create!(business: business, role: "user", content: "oi", generation_status: "queued")
+    end
+
+    run(business.id, user_message.id)
+
+    tenancy do
+      expect(BentoMessage.where(role: "assistant").count).to eq(1)
+    end
+    expect(Tenancy.with_business(other_business) { BentoMessage.count }).to eq(0)
+  end
+
+  it "sets the request mode so the fallback router picks the Fast chain" do
+    primary = LmStudio::MockClient.new(status: 200)
+    spare = LmStudio::MockClient.new(reply: mock_reply(content: "fast"))
+    client = LmStudio::FallbackClient.new(
+      primary: primary,
+      spares: [ { model: "qwen3.8-9b-heretic-uncensored-nvfp4", client: spare, vision: true } ]
+    )
+    LmStudio::Registry.register(:lm_studio, client)
+    user_message = tenancy do
+      BentoMessage.create!(business: business, role: "user", content: "oi", generation_status: "queued")
+    end
+
+    run(business.id, user_message.id, mode: "fast")
+
+    expect(primary.last_payload).to be_nil
+    expect(spare.last_payload["model"]).to eq("qwen3.8-9b-heretic-uncensored-nvfp4")
+  end
+
+  it "does not switch an already-succeeded prompt (idempotent replay)" do
+    mock = LmStudio::MockClient.new(reply: mock_reply)
+    LmStudio::Registry.register(:lm_studio, mock)
+    user_message = tenancy do
+      BentoMessage.create!(business: business, role: "user", content: "oi", generation_status: "queued")
+    end
+    clear_enqueued_jobs
+
+    2.times { run(business.id, user_message.id) }
+
+    tenancy do
+      expect(BentoMessage.where(role: "assistant").count).to eq(1)
+    end
+  end
+
+  it "fails permanently on a non-retryable upstream error and reports the reason" do
+    mock = LmStudio::MockClient.new(reply: { "error" => { "message" => "context too big" } }, status: 422)
+    LmStudio::Registry.register(:lm_studio, mock)
+    user_message = tenancy do
+      BentoMessage.create!(business: business, role: "user", content: "oi", generation_status: "queued")
+    end
+
+    expect { run(business.id, user_message.id) }.not_to raise_error
+
+    tenancy do
+      user_message.reload
+      expect(user_message.generation_status).to eq("failed")
+      expect(user_message.generation_error).to include("HTTP 422")
+      expect(BentoMessage.where(role: "assistant")).to be_empty
+    end
+  end
+
+  it "leaves a retryable failure in flight for Sidekiq backoff, nothing persisted" do
+    mock = LmStudio::MockClient.new(reply: { "error" => { "message" => "mi50: at concurrency limit" } }, status: 502)
+    LmStudio::Registry.register(:lm_studio, mock)
+    user_message = tenancy do
+      BentoMessage.create!(business: business, role: "user", content: "oi", generation_status: "queued")
+    end
+
+    expect { run(business.id, user_message.id) }.to raise_error(/upstream HTTP 502/)
+
+    tenancy do
+      user_message.reload
+      expect(user_message.generation_status).to eq("running")
+      expect(BentoMessage.where(role: "assistant")).to be_empty
+    end
+  end
+
+  it "ignores a prompt row that no longer exists" do
+    LmStudio::Registry.register(:lm_studio, LmStudio::MockClient.new)
+
+    expect { run(business.id, "00000000-0000-0000-0000-000000000000") }.not_to raise_error
+  end
+
+  it "marks the prompt failed when Sidekiq gives up on the retries" do
+    user_message = tenancy do
+      BentoMessage.create!(business: business, role: "user", content: "oi", generation_status: "queued")
+    end
+    job_payload = { "business_id" => business.id, "args" => [ business.id, user_message.id, {} ] }
+
+    described_class.mark_exhausted(job_payload, StandardError.new("boom up"))
+
+    tenancy do
+      user_message.reload
+      expect(user_message.generation_status).to eq("failed")
+      expect(user_message.generation_error).to include("boom up")
+    end
+  end
+
+  it "skips the exhausted callback when the row or args are missing" do
+    expect do
+      described_class.mark_exhausted({ "business_id" => business.id, "args" => [] }, StandardError.new)
+      described_class.mark_exhausted({ "business_id" => nil, "args" => [ business.id, "x" ] }, StandardError.new)
+    end.not_to raise_error
+  end
+
+  it "keeps idempotency when a racing attempt already persisted the assistant row" do
+    mock = LmStudio::MockClient.new(reply: mock_reply(content: "resposta duplicada?"))
+    LmStudio::Registry.register(:lm_studio, mock)
+    user_message = tenancy do
+      BentoMessage.create!(business: business, role: "user", content: "oi", generation_status: "queued")
+    end
+    tenancy do
+      BentoMessage.create!(business: business, role: "assistant", content: "resposta original",
+                           original_message: user_message)
+    end
+    allow(BentoMessage).to receive(:create!).and_raise(ActiveRecord::RecordNotUnique, "duplicate")
+
+    expect { run(business.id, user_message.id) }.not_to raise_error
+
+    tenancy do
+      user_message.reload
+      expect(user_message.generation_status).to eq("succeeded")
+      expect(BentoMessage.where(role: "assistant").count).to eq(1)
+      expect(BentoMessage.where(role: "assistant").first.content).to eq("resposta original")
+    end
+  end
+end
