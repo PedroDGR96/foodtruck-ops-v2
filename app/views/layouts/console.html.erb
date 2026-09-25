@@ -96,12 +96,14 @@
        <button type="button" id="sound-test" data-bento-chat-target="soundTest"
                aria-label="testar som" title="testar som"
                data-action="click->bento-chat#testSound">testar</button>
-       <button type="button" id="clear-history" data-bento-chat-target="clearHistory"
-               aria-label="limpar histórico visível" title="limpar somente a visão atual"
-               data-action="click->bento-chat#clearVisibleHistory">limpar histórico visível</button>
-       <button type="button" id="stealth-toggle" data-bento-chat-target="stealthToggle"
-               aria-label="ativar modo stealth" aria-pressed="false" title="mostrar apenas a última resposta"
-               data-action="click->bento-chat#toggleStealthMode">Stealth</button>
+       <span class="history-controls" role="group" aria-label="controles de histórico">
+         <button type="button" id="clear-history" data-bento-chat-target="clearHistory"
+                 aria-label="limpar histórico visível" title="limpar somente a visão atual"
+                 data-action="click->bento-chat#clearVisibleHistory">⌫</button>
+         <button type="button" id="stealth-toggle" data-bento-chat-target="stealthToggle"
+                 aria-label="ativar modo stealth" aria-pressed="false" title="mostrar apenas a última resposta"
+                 data-action="click->bento-chat#toggleStealthMode">◐</button>
+       </span>
        <button type="button" id="play-response" data-bento-chat-target="playResponse"
               aria-label="ouvir última resposta" title="ouvir última resposta"
               data-action="click->bento-chat#playLastResponse">ouvir resposta</button>
