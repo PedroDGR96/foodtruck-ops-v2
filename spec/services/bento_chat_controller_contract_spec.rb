@@ -228,10 +228,12 @@ RSpec.describe "Bento chat image upload contract" do
     expect(source).to include("this.houseMenuLabelTarget.textContent")
   end
 
-  it "blocks sends while an image upload is pending" do
+  it "blocks sends while an image upload is pending (input and Send button)" do
     expect(source).to include("this.uploadingImage = true")
     expect(source).to include("if (this.uploadingImage)")
-    expect(source).to include("this.inputTarget.disabled = true")
+    expect(source).to include("this.setLineDisabled(true)")
+    expect(source).to include("this.inputTarget.disabled = value")
+    expect(source).to include("if (button) button.disabled = value")
   end
 
   it "wires MediaRecorder to the local STT endpoint and composer" do

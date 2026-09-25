@@ -13,7 +13,7 @@ const context = vm.createContext({
   console,
   clearInterval,
   clearTimeout,
-  document: {},
+  document: { getElementById: () => null },
   navigator: { userAgent: "", userAgentData: undefined, maxTouchPoints: 0 },
   setInterval,
   setTimeout,
@@ -136,7 +136,7 @@ test("pagehide and hidden-page listeners invoke camera cleanup", () => {
   const windowListeners = {};
   const documentListeners = {};
   context.window = { AbortController, addEventListener: (name, callback) => { windowListeners[name] = callback; }, removeEventListener() {} };
-  context.document = { visibilityState: "visible", addEventListener: (name, callback) => { documentListeners[name] = callback; }, removeEventListener() {}, querySelectorAll: () => [] };
+  context.document = { visibilityState: "visible", addEventListener: (name, callback) => { documentListeners[name] = callback; }, removeEventListener() {}, querySelectorAll: () => [], getElementById: () => null };
   const tracks = [{ stop() { this.stopped = true; } }];
   const h = harness({
     cameraStream: { getTracks: () => tracks },
