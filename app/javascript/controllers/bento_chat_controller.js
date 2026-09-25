@@ -1388,6 +1388,28 @@ export default class extends Controller {
 
   // --- vision (📎) -------------------------------------------------------
 
+  // Paste an image straight from the clipboard (screenshot, printed page) —
+  // no save-to-file first: it rides the same durable /v1/chat/files →
+  // image_id path as the 📎 picker.
+  handlePaste(event) {
+    const items = event.clipboardData && event.clipboardData.items
+    if (!items) return
+    let imageItem = null
+    for (const item of items) {
+      if (item.kind === "file" && item.type.startsWith("image/")) {
+        imageItem = item
+        break
+      }
+    }
+    if (!imageItem) return
+    event.preventDefault()
+    const file = imageItem.getAsFile()
+    if (!file) return
+    const fallback = `paste-${Date.now()}.png`
+    const named = file.name ? file : new File([file], fallback, { type: file.type })
+    this.attachImage(named)
+  }
+
   pickImageToAttach() {
     const picker = document.createElement("input")
     picker.type = "file"

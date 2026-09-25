@@ -282,6 +282,17 @@ RSpec.describe "Bento chat image upload contract" do
     expect(source.scan("this.finishImageUpload()").length).to be >= 3
   end
 
+  it "accepts a clipboard image pasted into the line and reuses the durable attach path" do
+    expect(view).to include("paste->bento-chat#handlePaste")
+    expect(source).to include("handlePaste(event) {")
+    expect(source).to include("event.clipboardData && event.clipboardData.items")
+    expect(source).to include('item.kind === "file" && item.type.startsWith("image/")')
+    expect(source).to include("event.preventDefault()")
+    expect(source).to include("imageItem.getAsFile()")
+    expect(source).to include("new File([file], fallback, { type: file.type })")
+    expect(source).to include("this.attachImage(named)")
+  end
+
   it "exposes Bento-eyes vigília as explicit opt-in video-only local sampling" do
     expect(view).to include('id="eyes-toggle"')
     expect(view).to include('id="eyesInterval"')
