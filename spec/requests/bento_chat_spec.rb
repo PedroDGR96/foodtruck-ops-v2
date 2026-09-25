@@ -771,6 +771,24 @@ RSpec.describe "BentoChat", type: :request do
       expect(rows.map { |row| row["content"] }).not_to include("bloco injetado")
     end
 
+    it "returns the latest durable rows without mutating server history" do
+      tenancy do
+        create(:bento_message, business: business, role: "user", user_id: owner.id, content: "old durable")
+        create(:bento_message, business: business, role: "assistant", content: "latest durable")
+      end
+      login_as owner, scope: :user
+
+      get "/v1/chat/messages"
+      first = JSON.parse(response.body)
+      get "/v1/chat/messages"
+      second = JSON.parse(response.body)
+
+      expect(response).to have_http_status(:ok)
+      expect(first.map { |row| row["content"] }).to eq([ "old durable", "latest durable" ])
+      expect(second).to eq(first)
+      expect(tenancy { BentoMessage.count }).to eq(2)
+    end
+
     it "does not leak other businesses' messages" do
       other = Tenancy.with_business(business) { create(:business) }
       tenancy do

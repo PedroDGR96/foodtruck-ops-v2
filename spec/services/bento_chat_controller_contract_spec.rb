@@ -160,6 +160,31 @@ RSpec.describe "Bento chat image upload contract" do
     expect(source).to include('this.pagehideHandler = () => this.panicStop()')
   end
 
+  it "exposes confirmed visible-history clearing and latest-history reloading without deletion" do
+    expect(view).to include('id="clear-history"')
+    expect(view).to include('data-action="click->bento-chat#clearVisibleHistory"')
+    expect(view).to include('id="stealth-toggle"')
+    expect(view).to include('data-action="click->bento-chat#toggleStealthMode"')
+    expect(source).to include('window.confirm("Limpar somente o histórico visível?')
+    expect(source).to include('this.logTarget.querySelectorAll(".ln").forEach((line) => line.remove())')
+    expect(source).to include('async reloadLatestHistory()')
+    expect(source).to include('fetch("/v1/chat/messages", { signal: controller.signal })')
+    expect(source).to include("controller.signal.aborted || generation !== this.historyGeneration")
+    expect(source).to include("this.invalidateHistoryRequests()")
+    expect(source).to include('mergeLatestHistory(rows)')
+    expect(source).not_to include('method: "DELETE"')
+  end
+
+  it "persists opt-in Stealth visibility and restores the full current UI without server mutation" do
+    expect(source).to include('window.localStorage.getItem("bento-stealth-mode")')
+    expect(source).to include('window.localStorage.setItem("bento-stealth-mode", this.stealthMode ? "1" : "0")')
+    expect(source).to include("loadStealthMode()")
+    expect(source).to include("line.dataset.bentoRole === \"assistant\"")
+    expect(source).to include("line.hidden = this.stealthMode")
+    expect(source).to include("this.applyHistoryVisibility()")
+    expect(source).not_to include("BentoMessage.delete")
+  end
+
   it "blocks sends while an image upload is pending" do
     expect(source).to include("this.uploadingImage = true")
     expect(source).to include("if (this.uploadingImage)")

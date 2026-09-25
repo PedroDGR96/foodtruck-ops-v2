@@ -17,7 +17,7 @@ const context = vm.createContext({
   navigator: { userAgent: "", userAgentData: undefined, maxTouchPoints: 0 },
   setInterval,
   setTimeout,
-  window: {}
+  window: { AbortController }
 });
 vm.runInContext(`${source}\nthis.BentoChatController = BentoChatController`, context);
 const Controller = context.BentoChatController;
@@ -135,7 +135,7 @@ test("normal chat submission and lifecycle cleanup cancel Auto-look", () => {
 test("pagehide and hidden-page listeners invoke camera cleanup", () => {
   const windowListeners = {};
   const documentListeners = {};
-  context.window = { addEventListener: (name, callback) => { windowListeners[name] = callback; }, removeEventListener() {} };
+  context.window = { AbortController, addEventListener: (name, callback) => { windowListeners[name] = callback; }, removeEventListener() {} };
   context.document = { visibilityState: "visible", addEventListener: (name, callback) => { documentListeners[name] = callback; }, removeEventListener() {}, querySelectorAll: () => [] };
   const tracks = [{ stop() { this.stopped = true; } }];
   const h = harness({
