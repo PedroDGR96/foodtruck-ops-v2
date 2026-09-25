@@ -24,7 +24,9 @@ module LmStudio
       request.body = JSON.generate(payload)
 
       response = Net::HTTP.start(uri.host, uri.port,
+                                 open_timeout: read_timeout,
                                  read_timeout: read_timeout,
+                                 write_timeout: read_timeout,
                                  use_ssl: uri.scheme == "https") do |http|
         http.request(request)
       end

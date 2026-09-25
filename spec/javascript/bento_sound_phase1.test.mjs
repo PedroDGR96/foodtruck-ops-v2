@@ -7,6 +7,7 @@ const source = readFileSync(new URL("../../app/javascript/controllers/bento_chat
   .replace(/^import .*\n/m, "")
   .replace("export default class extends Controller", "class BentoChatController extends Controller");
 const context = vm.createContext({
+  AbortController,
   Controller: class {},
   Blob: class {},
   File: class {},
@@ -20,6 +21,7 @@ const context = vm.createContext({
   setInterval,
   setTimeout,
   window: {
+    AbortController,
     localStorage: {
       getItem(key) { return this.values[key] || null; },
       setItem(key, value) { this.values[key] = value; },
@@ -239,4 +241,14 @@ test("disabling or stopping output cancels the active source", () => {
   h.soundEnabled = true;
   h.toggleSound();
   assert.equal(h.soundEnabled, false);
+});
+
+test("a hung speech fetch times out, reports failure, and releases the playback control", async () => {
+  context.fetch = (url, opts) => new Promise((resolve, reject) => {
+    opts.signal.addEventListener("abort", () => reject(new Error("AbortError")));
+  });
+  const h = harness({ requestTimeoutMs: 5, soundEnabled: true, soundMuted: false, audioCtx: audioContext("running") });
+  await h.speak("teste longo", { control: "soundTest" });
+  assert.equal(h.soundTestTarget.disabled, false);
+  assert.equal(h.audioState, "falha no áudio local");
 });
