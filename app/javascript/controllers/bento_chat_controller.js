@@ -517,7 +517,8 @@ export default class extends Controller {
     if (this.stealthToggleTarget) {
       this.stealthToggleTarget.classList.toggle("active", this.stealthMode)
       this.stealthToggleTarget.setAttribute("aria-pressed", this.stealthMode ? "true" : "false")
-      this.stealthToggleTarget.textContent = this.stealthMode ? "Stealth on" : "Stealth"
+      this.stealthToggleTarget.setAttribute("aria-label", this.stealthMode ? "desativar modo stealth" : "ativar modo stealth")
+      this.stealthToggleTarget.textContent = "◐"
       this.stealthToggleTarget.title = this.stealthMode ? "mostrar histórico completo" : "mostrar apenas a última resposta"
     }
     this.applyHistoryVisibility()
