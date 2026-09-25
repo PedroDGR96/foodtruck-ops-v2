@@ -9,7 +9,7 @@ test("every visible console action is wired to a controller handler", () => {
   const actions = [...new Set([...layout.matchAll(/data-action="[^"]*bento-chat#([A-Za-z0-9_]+)"/g)].map((match) => match[1]))];
   const expected = [
     "captureSnapshot", "requestLook", "toggleAutoLook", "playLastResponse", "toggleCallMute", "send",
-    "panicStop", "stopCall", "dismissCall", "setHouseMode", "configureHouseListening", "toggleHouseListening",
+    "panicStop", "stopCall", "dismissCall", "dismissCamera", "dismissMenus", "setHouseMode", "configureHouseListening", "toggleHouseListening",
     "pickImageToAttach", "toggleCall", "toggleCamera", "toggleAudio", "toggleSound",
     "toggleSoundMute", "setSoundVolume", "testSound", "clearVisibleHistory", "toggleStealthMode",
     "toggleRecording"
