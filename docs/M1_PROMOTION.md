@@ -54,7 +54,7 @@ Do not merge, build, restart, migrate, or promote until Pedro explicitly confirm
    ```
 
 3. After approval, install the user unit and enable it only on the host, then verify it listens on `127.0.0.1:8091` and restarts after an intentional process failure. Keep the listener local-only.
-4. Set `STT_ENABLED=1` and `STT_URL=http://host.docker.internal:8091` for the promoted Rails service. Leave it disabled if the host daemon is not ready.
+4. STT is on by default in compose (`STT_ENABLED=1`). The app services run on the host network (the box's firewall drops container→host traffic), so `STT_URL` and `LM_STUDIO_URL` are the host loopback (`http://127.0.0.1:8091`, `http://127.0.0.1:8000`) — no `host.docker.internal` bridge. Leave `STT_ENABLED=0` if the host daemon is not ready.
 5. Take the database backup, then run `bin/db-prepare` as `app_owner` for the four additive M1 migrations. Do not run migrations as the `app` role.
 6. Build/restart only the approved candidate stack, then verify `/up`, migrations, RLS, and daemon connectivity.
 7. Complete every PC and phone check below. Any failed check blocks promotion; restore the rollback point rather than debugging live.
