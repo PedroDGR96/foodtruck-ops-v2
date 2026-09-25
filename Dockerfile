@@ -26,7 +26,9 @@ FROM base AS production
 ENV RAILS_ENV=production \
     RAILS_SERVE_STATIC_FILES=true
 COPY . .
-RUN SECRET_KEY_BASE_DUMMY=1 bin/rails assets:precompile && \
+RUN apt-get update -qq && apt-get install --no-install-recommends -y espeak-ng && \
+    rm -rf /var/lib/apt/lists/* && \
+    SECRET_KEY_BASE_DUMMY=1 bin/rails assets:precompile && \
     rm -rf tmp/cache
 EXPOSE 3000
 CMD ["bin/rails", "server", "-b", "0.0.0.0"]

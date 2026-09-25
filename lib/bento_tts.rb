@@ -47,7 +47,7 @@ module BentoTts
       "rb", err: File::NULL
     ) { |io| io.read }
     output.nil? || output.empty? ? nil : output
-  rescue Errno::ENOENT
+  rescue SystemCallError
     nil
   end
 

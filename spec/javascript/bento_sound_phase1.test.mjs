@@ -14,7 +14,7 @@ const context = vm.createContext({
   clearInterval,
   clearTimeout,
   console,
-  document: {},
+  document: { querySelector: () => null },
   fetch: async () => { throw new Error("fetch should not run"); },
   navigator: {},
   setInterval,
@@ -48,7 +48,10 @@ function harness(overrides = {}) {
     soundVolumeTarget: target({ value: "0.5" }),
     soundStateTarget: target({ textContent: "som off" }),
     soundTestTarget: target(),
+    playResponseTarget: target(),
     setSoundState: Controller.prototype.setSoundState,
+    setAudioState(state) { h.audioState = state; },
+    setSoundPlaybackState(target, loading) { if (target) target.disabled = loading; },
     stopSpeaking: Controller.prototype.stopSpeaking,
     consoleLine() {}
   }, overrides);
@@ -67,9 +70,11 @@ test("sound output defaults off and playback is consent-gated", async () => {
 test("sound toggle, mute, volume, and test are explicit and persisted", () => {
   context.window.localStorage.values = {};
   let played = null;
-  const h = harness({ speak: (text) => { played = text; }, unlock() {} });
+  let unlocked = 0;
+  const h = harness({ speak: (text) => { played = text; }, unlock() { unlocked += 1; } });
   h.toggleSound();
   assert.equal(h.soundEnabled, true);
+  assert.equal(unlocked, 1);
   assert.equal(context.window.localStorage.values["bento-sound-enabled"], "1");
   h.toggleSoundMute();
   assert.equal(h.soundMuted, true);
@@ -78,6 +83,39 @@ test("sound toggle, mute, volume, and test are explicit and persisted", () => {
   h.toggleSoundMute();
   h.testSound();
   assert.match(played, /teste de som/);
+});
+
+test("Hear response unlocks persisted sound before attempting playback", () => {
+  context.window.localStorage.values = { "bento-sound-enabled": "1" };
+  let unlocked = 0;
+  let spoke = null;
+  const h = harness({
+    soundEnabled: true,
+    audioCtx: null,
+    lastResponseText: "resposta salva",
+    unlock() { unlocked += 1; this.audioCtx = audioContext("suspended"); },
+    speak(text) { spoke = text; }
+  });
+  h.playLastResponse();
+  assert.equal(unlocked, 1);
+  assert.equal(spoke, "resposta salva");
+});
+
+test("sound and response controls expose disabled, autoplay, and TTS error states", async () => {
+  const disabled = harness({ soundEnabled: false });
+  disabled.testSound();
+  assert.match(disabled.audioState, /som off/);
+
+  const autoplay = harness({ soundEnabled: true, audioCtx: null, lastResponseText: "resposta", unlock() {} });
+  await autoplay.playLastResponse();
+  assert.match(autoplay.audioState, /áudio bloqueado/);
+  assert.equal(autoplay.playResponseTarget.disabled, false);
+
+  const unavailable = harness({ soundEnabled: true, audioCtx: audioContext() });
+  context.fetch = async () => ({ ok: false, status: 503 });
+  await unavailable.speak("teste", { control: "soundTest" });
+  assert.match(unavailable.audioState, /TTS local indisponível/);
+  assert.equal(unavailable.soundTestTarget.disabled, false);
 });
 
 function audioContext(state = "running") {

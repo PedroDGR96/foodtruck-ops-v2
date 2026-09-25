@@ -102,7 +102,12 @@ RSpec.describe "Bento chat image upload contract" do
     expect(view).to include('data-action="click->bento-chat#testSound"')
     expect(source).to include('window.localStorage.getItem("bento-sound-enabled")')
     expect(source).to include('window.localStorage.setItem("bento-sound-enabled", this.soundEnabled ? "1" : "0")')
-    expect(source).to include("if (!this.soundEnabled || this.soundMuted || !text || !this.audioCtx) return")
+    expect(source).to include("if (this.soundEnabled) this.unlock()")
+    expect(source).to include("this.setAudioState(\"TTS local indisponível\")")
+    expect(source).to include("this.unlock()\n    if (!this.audioCtx)")
+    expect(source).to include("this.setSoundPlaybackState(controlTarget, true)")
+    expect(source).to include("this.setSoundPlaybackState(controlTarget, false)")
+    expect(source).to include("if (!this.soundEnabled || this.soundMuted || !text)")
     expect(source).to include("const generation = ++this.soundGeneration")
     expect(source.scan("generation !== this.soundGeneration").length).to be >= 4
     expect(source).to include("this.stopAudioSource()")
@@ -187,6 +192,17 @@ RSpec.describe "Bento chat image upload contract" do
     expect(source).to include("line.hidden = this.stealthMode")
     expect(source).to include("this.applyHistoryVisibility()")
     expect(source).not_to include("BentoMessage.delete")
+  end
+
+  it "uses compact modern composer grouping and native option menus without changing action wiring" do
+    expect(view).to include('class="composer-input-row"')
+    expect(view).to include('class="composer-actions"')
+    expect(view).to include('class="option-menu sound-menu"')
+    expect(view).to include('class="option-menu house-menu"')
+    expect(view).to include('aria-label="abrir opções de som"')
+    expect(view).to include('aria-label="abrir opções de House Listening"')
+    expect(source).to include('"houseMenuLabel"')
+    expect(source).to include("this.houseMenuLabelTarget.textContent")
   end
 
   it "blocks sends while an image upload is pending" do

@@ -61,5 +61,12 @@ RSpec.describe BentoTts do
 
       expect(described_class.synthesize("oi bento")).to be_nil
     end
+
+    it "keeps espeak-ng in the production image required by the local adapter" do
+      dockerfile = Rails.root.join("Dockerfile").read
+
+      expect(dockerfile).to include("FROM base AS production")
+      expect(dockerfile).to include("apt-get install --no-install-recommends -y espeak-ng")
+    end
   end
 end
