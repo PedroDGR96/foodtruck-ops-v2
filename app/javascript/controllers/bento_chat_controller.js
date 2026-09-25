@@ -603,6 +603,37 @@ export default class extends Controller {
     }
   }
 
+  // Firefox on this box can pin a long-lived AudioContext to a dead output
+  // (audibly silent while state stays "running"). Playback therefore uses a
+  // freshly-created context (a fresh one renders — verified live); the old
+  // context is retired, and a non-runnable fresh context falls back to the
+  // existing one rather than losing an already-unlocked instance. The fresh
+  // context only "running" when created inside a user gesture; after a
+  // successful gesture play it becomes the unlocked context auto-replies use.
+  async ensurePlaybackContext() {
+    const Ctx = window.AudioContext || window.webkitAudioContext
+    if (!Ctx) return this.audioCtx && this.audioCtx.state === "running" ? this.audioCtx : null
+    let fresh = null
+    try {
+      fresh = new Ctx()
+      if (fresh.state === "suspended") await fresh.resume()
+    } catch (_) {
+      fresh = null
+    }
+    if (fresh && fresh.state === "running") {
+      if (this.audioCtx && this.audioCtx !== fresh) {
+        try { this.audioCtx.close() } catch (_) {}
+      }
+      this.audioCtx = fresh
+      this.audioGain = null
+      return fresh
+    }
+    if (fresh) {
+      try { fresh.close() } catch (_) {}
+    }
+    return this.audioCtx && this.audioCtx.state === "running" ? this.audioCtx : null
+  }
+
   setAudioState(state) {
     const bar = document.querySelector("#bar .st")
     if (bar) bar.textContent = `── ${state}`
@@ -845,7 +876,7 @@ export default class extends Controller {
       // Primary path: Web Audio. Do NOT probe the native element first —
       // engines with a strict media CSP block data: URLs and flash a fake
       // "falhou" even though the tone is about to play fine.
-      played = this.playTestTone()
+      played = await this.playTestTone()
       if (!played) {
         this.setAudioState("Web Audio indisponível — tentando HTMLAudio")
         played = await this.playNativeTestTone()
@@ -857,7 +888,7 @@ export default class extends Controller {
       played = await this.playNativeTestTone()
       if (!played) {
         this.setAudioState("HTMLAudio falhou — usando Web Audio")
-        played = this.playTestTone()
+        played = await this.playTestTone()
       }
     }
     this.setSoundPlaybackState(this.soundTestTarget, false)
@@ -902,23 +933,24 @@ export default class extends Controller {
     }
   }
 
-  playTestTone() {
-    if (!this.audioCtx || !this.audioCtx.destination) {
+  async playTestTone() {
+    const ctx = await this.ensurePlaybackContext()
+    if (!ctx || !ctx.destination) {
       this.setAudioState("Web Audio indisponível")
       return false
     }
     if (this.soundMuted) return false
-    const now = Number.isFinite(this.audioCtx.currentTime) ? this.audioCtx.currentTime : 0
+    const now = Number.isFinite(ctx.currentTime) ? ctx.currentTime : 0
     try {
-      const oscillator = this.audioCtx.createOscillator()
-      const gain = this.audioCtx.createGain()
+      const oscillator = ctx.createOscillator()
+      const gain = ctx.createGain()
       oscillator.type = "sine"
       oscillator.frequency.value = 660
       gain.gain.setValueAtTime(0.0001, now)
       gain.gain.exponentialRampToValueAtTime(Math.max(this.soundVolume, 0.0001), now + 0.02)
       gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24)
       oscillator.connect(gain)
-      gain.connect(this.audioCtx.destination)
+      gain.connect(ctx.destination)
       this.testToneOscillator = oscillator
       this.testToneGain = gain
       oscillator.onended = () => {
@@ -2196,13 +2228,21 @@ export default class extends Controller {
       this.setSoundPlaybackState(controlTarget, false)
       return
     }
-    if (!this.audioCtx) {
+    const generation = ++this.soundGeneration
+    this.stopAudioSource()
+    // Grab the playback context up front, while any user gesture that drove
+    // this call is still active: a fresh context created inside a gesture is
+    // what actually renders (see ensurePlaybackContext heart surgery note).
+    const ctx = await this.ensurePlaybackContext()
+    if (generation !== this.soundGeneration || !this.soundEnabled || this.soundMuted) {
+      this.setSoundPlaybackState(controlTarget, false)
+      return
+    }
+    if (!ctx) {
       this.setAudioState("toque para liberar o som")
       this.setSoundPlaybackState(controlTarget, false)
       return
     }
-    const generation = ++this.soundGeneration
-    this.stopAudioSource()
     const controller = new (window.AbortController || AbortController)()
     const timeout = setTimeout(() => controller.abort(), this.requestTimeoutMs || 120000)
     try {
@@ -2215,18 +2255,14 @@ export default class extends Controller {
       }
       const buffer = await response.arrayBuffer()
       if (generation !== this.soundGeneration || !this.soundEnabled || this.soundMuted) return
-      if (this.audioCtx.state === "suspended") {
-        await this.audioCtx.resume()
-        if (generation !== this.soundGeneration || !this.soundEnabled || this.soundMuted) return
-      }
-      const audio = await this.audioCtx.decodeAudioData(buffer)
+      const audio = await ctx.decodeAudioData(buffer)
       if (generation !== this.soundGeneration || !this.soundEnabled || this.soundMuted) return
       this.stopAudioSource()
-      const source = this.audioCtx.createBufferSource()
+      const source = ctx.createBufferSource()
       source.buffer = audio
       if (!this.audioGain) {
-        this.audioGain = this.audioCtx.createGain()
-        this.audioGain.connect(this.audioCtx.destination)
+        this.audioGain = ctx.createGain()
+        this.audioGain.connect(ctx.destination)
       }
       this.audioGain.gain.value = this.soundMuted ? 0 : this.soundVolume
       source.connect(this.audioGain)
