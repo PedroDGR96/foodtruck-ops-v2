@@ -5,7 +5,13 @@ class BentoSelfNotes
 
   class << self
     def path
-      ENV["BENTO_SELF_NOTES_PATH"] || Rails.root.join("config/bento/bento-self.md")
+      return ENV["BENTO_SELF_NOTES_PATH"] if ENV["BENTO_SELF_NOTES_PATH"].present?
+
+      if Current.business_id
+        Rails.root.join("config/bento/self-notes", "#{Current.business_id}.md")
+      else
+        Rails.root.join("config/bento/bento-self.md")
+      end
     end
 
     def read
@@ -14,7 +20,7 @@ class BentoSelfNotes
 
     # Splits @belief lines out of a reply into (notes, remaining content).
     # The notes keep their text with the prefix stripped; the remaining content
-    # is what actually renders in chat.
+    # is what actually reaches the chat surface.
     def extract(content)
       notes, kept = Array(content.to_s.split("\n")).partition { |line| line.strip.match?(/\A#{BELIEF_PREFIX}:/i) }
       normalized = notes.map { |line| line.strip.sub(/\A#{BELIEF_PREFIX}:\s*/i, "") }.reject(&:blank?)
@@ -27,9 +33,12 @@ class BentoSelfNotes
       persisted
     end
 
+    # Beliefs are plain prose; anything that looks like a markdown structural
+    # line (# headers, = underlines, ---) is rejected so the growing beliefs
+    # layer can never impersonate the immutable core blocks.
     def append(note)
       note = note.to_s.strip
-      return false if note.blank? || note.length > MAX_NOTE_LENGTH
+      return false if note.blank? || note.length > MAX_NOTE_LENGTH || note.match?(/\A[#=]/)
 
       notes = read
       duplicates = notes.split("\n").any? { |line| line.strip.sub(/\A-\s*/, "").downcase == note.downcase }
@@ -39,6 +48,8 @@ class BentoSelfNotes
       FileUtils.mkdir_p(File.dirname(path))
       File.open(path, "a", encoding: "UTF-8") { |file| file.puts("- #{note}") }
       true
+    rescue SystemCallError
+      false
     end
   end
 end

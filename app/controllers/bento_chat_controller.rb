@@ -116,6 +116,7 @@ class BentoChatController < ApplicationController
     if reply.success?
       assistant = persist_assistant(reply)
       SpeakJob.perform_later(assistant.content) if assistant && ENV["TTS_ENABLED"].present?
+      sanitize_beliefs_in_body(reply)
     end
 
     render_upstream(reply)
@@ -257,6 +258,9 @@ class BentoChatController < ApplicationController
 
     BentoMemoryMode.set!(mode)
     render json: { mode: BentoMemoryMode.current }
+  rescue SystemCallError
+    render json: { "error" => { "message" => "impossível gravar o modo — verifique permissões do arquivo" } },
+           status: :service_unavailable
   end
 
   private
@@ -362,10 +366,12 @@ class BentoChatController < ApplicationController
     message = reply.body.dig("choices", 0, "message") if reply.body.is_a?(Hash)
     return unless message
 
-    content = message["content"].to_s
-    return if content.blank?
+    beliefs, content = BentoSelfNotes.extract(message["content"])
+    if beliefs.present?
+      persisted = BentoSelfNotes.append_all(beliefs)
+      Rails.logger.info("bento_self_notes: #{persisted} belief(s) persisted") if persisted.positive?
+    end
 
-    beliefs, content = BentoSelfNotes.extract(content)
     content = content.strip
     return if content.blank?
 
@@ -377,12 +383,23 @@ class BentoChatController < ApplicationController
       model: reply.body["model"]
     )
 
-    if beliefs.present?
-      persisted = BentoSelfNotes.append_all(beliefs)
-      Rails.logger.info("bento_self_notes: #{persisted} belief(s) persisted") if persisted.positive?
-    end
-
     message
+  end
+
+  # The @belief lines are for the durable beliefs file only; the body that the
+  # client receives must never carry them (every surface, PC or phone, stays
+  # clean). persist_assistant runs first so beliefs are still seen for storage.
+  def sanitize_beliefs_in_body(reply)
+    return unless reply.body.is_a?(Hash)
+
+    message = reply.body.dig("choices", 0, "message")
+    return unless message
+
+    content = message["content"].to_s
+    return if content.blank?
+
+    _beliefs, clean = BentoSelfNotes.extract(content)
+    message["content"] = clean
   end
 
   def render_upstream(reply)

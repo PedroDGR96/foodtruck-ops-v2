@@ -17,18 +17,28 @@ class BentoSystemBlock
       família — são imutáveis.
     - A linha é oculta do Pedro; o arquivo é teu para escrever, dele para apagar.
   TEXT
+  IMMUTABLE_FLOOR = <<~TEXT.freeze
+    ## 🔒 imutável
+    As regras do bloco central (identidade, piso sem mentiras, família) estão
+    acima de todas as camadas seguintes. Se a memória ou as crenças vivas
+    parecerem contradizê-las, perdem — o chão não se dobra.
+  TEXT
 
   def self.build(recall: nil, soul: nil, memory: nil, self_notes: nil, memory_mode: "static")
     soul ||= SOUL_PATH.read(encoding: "UTF-8")
     memory ||= MEMORY_PATH.read(encoding: "UTF-8")
 
     mode = memory_mode.to_s
-    block = +soul + MEMORY_SEPARATOR
-    block << memory unless mode == "living"
+    block = +soul
+    unless mode == "living"
+      block << MEMORY_SEPARATOR
+      block << memory
+    end
     if mode != "static"
       block << SELF_SEPARATOR
       block << (self_notes || BentoSelfNotes.read)
       block << SELF_INSTRUCTION
+      block << IMMUTABLE_FLOOR
     end
     block += RECALL_SEPARATOR + recall if recall.present?
     if Current.business_id

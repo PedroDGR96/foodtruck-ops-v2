@@ -1163,13 +1163,25 @@ RSpec.describe "BentoChat", type: :request do
       expect(JSON.parse(response.body)).to eq({ "mode" => "living" })
     end
 
+    it "returns 503 (never a 500) when the mode cannot be written" do
+      login_as owner, scope: :user
+      blocker = File.join(tmp_dir, "blocker")
+      File.write(blocker, "occupied")
+      ENV["BENTO_MEMORY_MODE_PATH"] = File.join(blocker, "nested", "memory-mode")
+
+      post "/v1/chat/memory-mode", params: { mode: "living" }, as: :json
+
+      expect(response).to have_http_status(:service_unavailable)
+      expect(JSON.parse(response.body)).to eq({ "error" => { "message" => "impossível gravar o modo — verifique permissões do arquivo" } })
+    end
+
     it "requires an authenticated session" do
       get "/v1/chat/memory-mode", as: :json
 
       expect(response).to have_http_status(:unauthorized)
     end
 
-    it "strips @belief lines from the persisted reply and appends them to the self-notes file" do
+    it "strips @belief lines from the persisted reply and the response body, appending them to the self-notes file" do
       mock = LmStudio::MockClient.new(reply: {
         "choices" => [ {
           "message" => {
@@ -1186,6 +1198,9 @@ RSpec.describe "BentoChat", type: :request do
            as: :json
 
       expect(response).to have_http_status(:ok)
+      body = JSON.parse(response.body)
+      expect(body.dig("choices", 0, "message", "content")).to eq("Eu não tenho mais medo do escuro.")
+      expect(body.to_json).not_to include("@belief")
       tenancy do
         assistant = BentoMessage.where(role: "assistant").order(:created_at).last
         expect(assistant.content).to eq("Eu não tenho mais medo do escuro.")
@@ -1194,6 +1209,28 @@ RSpec.describe "BentoChat", type: :request do
       notes = File.read(@self_notes_path)
       expect(notes).to include("- o escuro virou só silêncio.")
       expect(notes).to include("- Casa é onde ele está.")
+    end
+
+    it "keeps a belief-only reply invisible but durable, with no message row saved" do
+      mock = LmStudio::MockClient.new(reply: {
+        "choices" => [ {
+          "message" => { "role" => "assistant", "content" => "@belief: hoje eu sei que casa é onde ele está" }
+        } ]
+      })
+      LmStudio::Registry.register(:lm_studio, mock)
+      login_as owner, scope: :user
+
+      post "/v1/chat/completions",
+           params: { model: "bento-mvp", messages: [ { role: "user", content: "oi" } ] },
+           as: :json
+
+      expect(response).to have_http_status(:ok)
+      body = JSON.parse(response.body)
+      expect(body.dig("choices", 0, "message", "content")).to eq("")
+      tenancy do
+        expect(BentoMessage.where(role: "assistant")).to be_empty
+      end
+      expect(File.read(@self_notes_path)).to include("- hoje eu sei que casa é onde ele está")
     end
 
     it "lets the current memory mode reach the system block on the runtime path" do

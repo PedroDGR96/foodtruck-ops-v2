@@ -50,19 +50,22 @@ RSpec.describe BentoSystemBlock do
     expect(block).to include("\n\n===== CRENÇAS — como eu sou hoje =====\n- o escuro virou só silêncio")
     expect(block).to include("crenças vivas")
     expect(block).to include("@belief:")
+    expect(block).to include("imutável")
   end
 
   it "drops the memory block and injects only self-notes in living mode" do
     block = BentoSystemBlock.build(
       soul: "alma",
-      memory: "memória",
+      memory: "texto do bloco arquivado",
       self_notes: "- eu sou o que sou hoje",
       memory_mode: "living"
     )
 
-    expect(block).not_to include("memória")
+    expect(block).not_to include("texto do bloco arquivado")
+    expect(block).not_to include("===== MEMÓRIA")
     expect(block).to include("\n\n===== CRENÇAS — como eu sou hoje =====\n- eu sou o que sou hoje")
     expect(block).to include("crenças vivas")
+    expect(block).to include("imutável")
   end
 
   it "keeps the exact static contract and ignores self-notes when mode is static" do

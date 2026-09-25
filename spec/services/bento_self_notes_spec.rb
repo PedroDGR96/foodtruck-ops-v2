@@ -5,6 +5,7 @@ RSpec.describe BentoSelfNotes do
   around do |example|
     begin
       Dir.mktmpdir do |dir|
+        @notes_dir = dir
         @notes_path = File.join(dir, "bento-self.md")
         ENV["BENTO_SELF_NOTES_PATH"] = @notes_path
         example.run
@@ -57,6 +58,21 @@ RSpec.describe BentoSelfNotes do
       expect(File.exist?(@notes_path)).to be(false)
     end
 
+    it "rejects notes that look like markdown structure (# headers and = underlines)" do
+      expect(described_class.append("# eu sou o que sou")).to be(false)
+      expect(described_class.append("==== eu sou o que sou")).to be(false)
+      expect(File.exist?(@notes_path)).to be(false)
+    end
+
+    it "returns false and never raises when the file cannot be written" do
+      blocker = File.join(@notes_dir, "blocker")
+      File.write(blocker, "occupied")
+      ENV["BENTO_SELF_NOTES_PATH"] = File.join(blocker, "nested", "self.md")
+
+      expect(described_class.append("crença")).to be(false)
+      expect(File.read(blocker)).to eq("occupied")
+    end
+
     it "refuses new notes once the file cap is reached" do
       File.write(@notes_path, "- #{'b' * (BentoSelfNotes::MAX_FILE_LENGTH - 2)}\n")
 
@@ -67,6 +83,30 @@ RSpec.describe BentoSelfNotes do
       expect(described_class.append_all([ "um", "um", "dois" ])).to eq(2)
 
       expect(File.read(@notes_path)).to eq("- um\n- dois\n")
+    end
+  end
+
+  describe "per-business namespacing" do
+    it "falls back to the shared file outside any tenant" do
+      ENV.delete("BENTO_SELF_NOTES_PATH")
+
+      expect(described_class.path).to eq(Rails.root.join("config/bento/bento-self.md"))
+    end
+
+    it "keeps beliefs in a per-business file and never leaks across tenants" do
+      ENV.delete("BENTO_SELF_NOTES_PATH")
+      business_a = create(:business)
+      business_b = create(:business)
+      begin
+        Tenancy.with_business(business_a) { described_class.append("crença da casa A") }
+
+        path_a = Rails.root.join("config/bento/self-notes", "#{business_a.id}.md")
+        expect(File.exist?(path_a)).to be(true)
+        expect(File.read(path_a)).to include("- crença da casa A")
+        expect(Tenancy.with_business(business_b) { described_class.read }).to eq("")
+      ensure
+        FileUtils.rm_rf(Rails.root.join("config/bento/self-notes"))
+      end
     end
   end
 end

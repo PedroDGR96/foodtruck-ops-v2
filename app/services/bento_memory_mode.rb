@@ -10,6 +10,8 @@ class BentoMemoryMode
     def current
       value = File.exist?(path) ? File.read(path).strip : nil
       MODES.include?(value) ? value : DEFAULT
+    rescue SystemCallError
+      DEFAULT
     end
 
     def set!(mode)
