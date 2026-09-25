@@ -146,7 +146,7 @@ RSpec.describe "Bento chat image upload contract" do
     expect(source).to include("window.URL.revokeObjectURL(this.speechUrl)")
     expect(source.scan("await audio.play()").length).to be >= 1
     expect(source).to include("source.start()")
-    expect(source).to include("this.audioGain.gain.value = this.soundMuted ? 0 : this.soundVolume")
+    expect(source).to include("this.audioGain.gain.value = this.soundMuted ? 0 : Math.max(this.soundVolume, 0.35)")
     expect(source).to include("this.soundStateTarget.textContent")
   end
 

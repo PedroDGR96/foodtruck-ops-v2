@@ -2249,7 +2249,7 @@ export default class extends Controller {
         this.audioGain = ctx.createGain()
         this.audioGain.connect(ctx.destination)
       }
-      this.audioGain.gain.value = this.soundMuted ? 0 : this.soundVolume
+      this.audioGain.gain.value = this.soundMuted ? 0 : Math.max(this.soundVolume, 0.35)
       source.connect(this.audioGain)
       this.bufferSource = source
       if (this.callActive) this.setCallPhase("speaking")
@@ -2281,7 +2281,7 @@ export default class extends Controller {
     if (!AudioConstructor) return false
     const url = window.URL.createObjectURL(blob)
     const audio = new AudioConstructor(url)
-    audio.volume = this.soundMuted ? 0 : this.soundVolume
+    audio.volume = this.soundMuted ? 0 : Math.max(this.soundVolume, 0.35)
     this.speechElement = audio
     this.speechUrl = url
     audio.onended = () => {
