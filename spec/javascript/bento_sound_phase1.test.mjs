@@ -1,0 +1,160 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import vm from "node:vm";
+
+const source = readFileSync(new URL("../../app/javascript/controllers/bento_chat_controller.js", import.meta.url), "utf8")
+  .replace(/^import .*\n/m, "")
+  .replace("export default class extends Controller", "class BentoChatController extends Controller");
+const context = vm.createContext({
+  Controller: class {},
+  Blob: class {},
+  File: class {},
+  AudioContext: class {},
+  clearInterval,
+  clearTimeout,
+  console,
+  document: {},
+  fetch: async () => { throw new Error("fetch should not run"); },
+  navigator: {},
+  setInterval,
+  setTimeout,
+  window: {
+    localStorage: {
+      getItem(key) { return this.values[key] || null; },
+      setItem(key, value) { this.values[key] = value; },
+      values: {}
+    },
+    AudioContext: class {}
+  }
+});
+vm.runInContext(`${source}\nthis.BentoChatController = BentoChatController`, context);
+const Controller = context.BentoChatController;
+
+function target(extra = {}) {
+  return { classList: { toggle() {} }, setAttribute() {}, addEventListener() {}, removeEventListener() {}, ...extra };
+}
+
+function harness(overrides = {}) {
+  const h = Object.create(Controller.prototype);
+  Object.assign(h, {
+    covert: false,
+    soundEnabled: false,
+    soundMuted: false,
+    soundVolume: 0.5,
+    soundGeneration: 0,
+    soundToggleTarget: target(),
+    soundMuteTarget: target({ textContent: "" }),
+    soundVolumeTarget: target({ value: "0.5" }),
+    soundStateTarget: target({ textContent: "som off" }),
+    soundTestTarget: target(),
+    setSoundState: Controller.prototype.setSoundState,
+    stopSpeaking: Controller.prototype.stopSpeaking,
+    consoleLine() {}
+  }, overrides);
+  return h;
+}
+
+test("sound output defaults off and playback is consent-gated", async () => {
+  let fetched = false;
+  context.fetch = async () => { fetched = true; return { ok: true, arrayBuffer: async () => new ArrayBuffer(0) }; };
+  const h = harness({ audioCtx: { state: "running" } });
+  await h.speak("não deve tocar");
+  assert.equal(fetched, false);
+  assert.equal(h.soundEnabled, false);
+});
+
+test("sound toggle, mute, volume, and test are explicit and persisted", () => {
+  context.window.localStorage.values = {};
+  let played = null;
+  const h = harness({ speak: (text) => { played = text; }, unlock() {} });
+  h.toggleSound();
+  assert.equal(h.soundEnabled, true);
+  assert.equal(context.window.localStorage.values["bento-sound-enabled"], "1");
+  h.toggleSoundMute();
+  assert.equal(h.soundMuted, true);
+  h.setSoundVolume(0.25);
+  assert.equal(h.soundVolume, 0.25);
+  h.toggleSoundMute();
+  h.testSound();
+  assert.match(played, /teste de som/);
+});
+
+function audioContext(state = "running") {
+  return {
+    state,
+    destination: {},
+    resume: async () => {},
+    decodeAudioData: async () => ({}),
+    createGain: () => ({ gain: { value: 1 }, connect() {} }),
+    createBufferSource: () => ({ connect() {}, start() { this.started = true; } })
+  };
+}
+
+test("pending playback is invalidated by disable", async () => {
+  let resolveFetch;
+  let started = 0;
+  context.fetch = () => new Promise((resolve) => { resolveFetch = resolve; });
+  const h = harness({ soundEnabled: true, audioCtx: audioContext() });
+  const pending = h.speak("old");
+  h.toggleSound();
+  resolveFetch({ ok: true, arrayBuffer: async () => new ArrayBuffer(0) });
+  await pending;
+  assert.equal(started, 0);
+});
+
+test("late decode and overlapping replies are rejected or superseded", async () => {
+  let resolveBuffer;
+  let started = 0;
+  const audio = audioContext();
+  const originalCreate = audio.createBufferSource;
+  audio.createBufferSource = () => { const source = originalCreate(); const start = source.start; source.start = () => { started += 1; start.call(source); }; return source; };
+  context.fetch = async () => ({ ok: true, arrayBuffer: () => new Promise((resolve) => { resolveBuffer = resolve; }) });
+  const late = harness({ soundEnabled: true, audioCtx: audio });
+  const pending = late.speak("late");
+  await new Promise((resolve) => setImmediate(resolve));
+  late.stopSpeaking();
+  resolveBuffer(new ArrayBuffer(0));
+  await pending;
+  assert.equal(started, 0);
+
+  let resolveFirst;
+  let fetchCalls = 0;
+  context.fetch = () => {
+    fetchCalls += 1;
+    if (fetchCalls === 1) return new Promise((resolve) => { resolveFirst = resolve; });
+    return Promise.resolve({ ok: true, arrayBuffer: async () => new ArrayBuffer(0) });
+  };
+  const overlap = harness({ soundEnabled: true, audioCtx: audio });
+  const first = overlap.speak("first");
+  const second = overlap.speak("second");
+  await second;
+  resolveFirst({ ok: true, arrayBuffer: async () => new ArrayBuffer(0) });
+  await first;
+  assert.equal(started, 1);
+});
+
+test("autoplay rejection and chat cleanup do not start playback", async () => {
+  let started = 0;
+  const audio = audioContext("suspended");
+  audio.resume = async () => { throw new Error("autoplay blocked"); };
+  const source = audio.createBufferSource();
+  source.start = () => { started += 1; };
+  audio.createBufferSource = () => source;
+  const h = harness({ soundEnabled: true, audioCtx: audio, inputTarget: target({ value: "hello", disabled: false, focus() {} }), clearAutoLook() {}, postMessage() {} });
+  await h.speak("blocked");
+  assert.equal(started, 0);
+  h.bufferSource = source;
+  h.send({ preventDefault() {} });
+  assert.equal(h.bufferSource, null);
+});
+test("disabling or stopping output cancels the active source", () => {
+  let stopped = false;
+  const h = harness({ bufferSource: { stop() { stopped = true; } } });
+  h.stopSpeaking();
+  assert.equal(stopped, true);
+  assert.equal(h.bufferSource, null);
+  h.soundEnabled = true;
+  h.toggleSound();
+  assert.equal(h.soundEnabled, false);
+});
