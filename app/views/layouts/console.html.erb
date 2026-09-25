@@ -19,16 +19,17 @@
       <%= yield %>
     </div>
 
-    <div class="camera-panel" id="camera-panel" data-bento-chat-target="cameraPanel" hidden>
+    <div class="camera-panel" id="camera-panel" data-bento-chat-target="cameraPanel" data-transient-menu="camera" hidden>
       <video data-bento-chat-target="cameraPreview" autoplay playsinline muted aria-label="preview da câmera"></video>
       <button type="button" data-bento-chat-target="cameraSnapshot" data-action="click->bento-chat#captureSnapshot">Capturar snapshot</button>
       <button type="button" data-bento-chat-target="lookRequest" data-action="click->bento-chat#requestLook">Ask Bento to look</button>
       <span class="look-countdown" data-bento-chat-target="lookCountdown" hidden></span>
       <label class="auto-look-control"><input type="checkbox" data-bento-chat-target="autoLook" data-action="change->bento-chat#toggleAutoLook"> Auto-look</label>
-      <label class="auto-look-control">every <input type="number" min="30" step="30" value="60" data-bento-chat-target="autoLookInterval" aria-label="auto-look interval seconds">s</label>
-    </div>
+       <label class="auto-look-control">every <input type="number" min="30" step="30" value="60" data-bento-chat-target="autoLookInterval" aria-label="auto-look interval seconds">s</label>
+       <button type="button" class="camera-close" data-bento-chat-target="cameraClose" aria-label="fechar câmera" title="fechar câmera" data-action="click->bento-chat#dismissCamera">×</button>
+     </div>
 
-    <div class="call-panel" id="call-panel" data-bento-chat-target="callPanel" hidden>
+    <div class="call-panel" id="call-panel" data-bento-chat-target="callPanel" data-transient-menu="call" hidden>
       <div class="call-panel-head">
         <strong>Call</strong>
         <span class="call-state" data-bento-chat-target="callState">pronta para push-to-talk</span>
@@ -46,8 +47,8 @@
         <button type="button" data-bento-chat-target="housePanic" data-action="click->bento-chat#panicStop">Parar tudo</button>
         <button type="button" data-bento-chat-target="callStop" data-action="click->bento-chat#stopCall">Encerrar</button>
       </div>
-      <details class="option-menu house-menu">
-        <summary aria-label="abrir opções de House Listening">Listening options <span class="menu-value" data-bento-chat-target="houseMenuLabel">Desligado</span></summary>
+      <details class="option-menu house-menu" data-bento-chat-target="houseMenu" data-transient-menu="house">
+        <summary data-bento-chat-target="houseMenuSummary" aria-label="abrir opções de House Listening">Listening options <span class="menu-value" data-bento-chat-target="houseMenuLabel">Desligado</span></summary>
         <div class="option-menu-content">
           <div class="option-grid">
             <label for="house-mode">modo</label>
@@ -64,6 +65,7 @@
             <input id="house-silence" type="number" min="400" max="5000" step="100" value="1200" data-bento-chat-target="houseSilence" aria-label="silêncio em milissegundos" data-action="change->bento-chat#configureHouseListening">
           </div>
           <p>Ative somente com consentimento. O áudio é segmentado localmente e enviado apenas ao Whisper local; nenhum áudio vai para a nuvem. Buffers são descartados após o processamento.</p>
+          <button type="button" data-bento-chat-target="closeMenus" data-action="click->bento-chat#dismissMenus">Fechar opções</button>
         </div>
       </details>
       <div class="house-quick-status">
@@ -76,7 +78,7 @@
     <form id="line" data-bento-chat-target="form" data-bento-chat-host="<%= @hostname %>" data-bento-chat-speech="<%= @speech_enabled %>" data-bento-chat-stt="<%= @stt_enabled %>" data-bento-chat-covert="<%= @covert %>" data-action="submit->bento-chat#send" autocomplete="off">
       <div class="composer-input-row">
         <span class="prompt">$</span>
-        <label class="mode-picker" for="mode"><span>modo</span>
+        <label class="mode-picker" for="mode" data-transient-menu="mode"><span>modo</span>
           <select id="mode" data-bento-chat-target="mode" aria-label="modo de resposta">
             <option value="smart">Smart</option>
             <option value="fast">Fast</option>
@@ -106,8 +108,8 @@
         <button type="button" id="sound-toggle" data-bento-chat-target="soundToggle"
                 aria-label="ativar som" aria-pressed="false" title="ativar som"
                 data-action="click->bento-chat#toggleSound">🔇</button>
-        <details class="option-menu sound-menu">
-          <summary aria-label="abrir opções de som">som <span class="menu-value" data-bento-chat-target="soundState">som off</span></summary>
+        <details class="option-menu sound-menu" data-bento-chat-target="soundMenu" data-transient-menu="sound">
+          <summary data-bento-chat-target="soundMenuSummary" aria-label="abrir opções de som">som <span class="menu-value" data-bento-chat-target="soundState">som off</span></summary>
           <div class="option-menu-content sound-options">
             <button type="button" id="sound-mute" data-bento-chat-target="soundMute"
                     aria-label="silenciar" title="silenciar"
@@ -121,6 +123,7 @@
             <button type="button" id="play-response" data-bento-chat-target="playResponse"
                     aria-label="ouvir última resposta" title="ouvir última resposta"
                     data-action="click->bento-chat#playLastResponse">ouvir resposta</button>
+            <button type="button" data-bento-chat-target="closeMenus" data-action="click->bento-chat#dismissMenus">Fechar opções</button>
           </div>
         </details>
         <span class="history-controls" role="group" aria-label="controles de histórico">
