@@ -39,7 +39,7 @@ module BentoTts
   # Profiles that always get a female voice (Pedro's owner account); everyone
   # else defaults to male. Extra emails can be appended with BENTO_FEMALE_EMAILS
   # (comma-separated), applied case-insensitively.
-  FEMALE_PROFILES = %w[n@bentolocal.local].freeze
+  FEMALE_PROFILES = %w[pedro@bentolocal.local].freeze
   FEMALE_EMAILS_ENV = "BENTO_FEMALE_EMAILS".freeze
 
   TTS_OPEN_TIMEOUT = 0.5

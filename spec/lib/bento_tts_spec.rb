@@ -177,7 +177,7 @@ RSpec.describe BentoTts do
     end
 
     it "gives Pedro's profile a female voice and everyone else male" do
-      expect(described_class.voice_for("N@bentolocal.local")).to eq(:female)
+      expect(described_class.voice_for("Pedro@bentolocal.local")).to eq(:female)
       expect(described_class.voice_for("kitchen@bentolocal.local")).to eq(:male)
     end
 
