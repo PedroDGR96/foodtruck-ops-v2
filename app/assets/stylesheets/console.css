@@ -86,6 +86,31 @@ body {
 #audio-toggle { background: transparent; border: 1px solid #0a3d1f; border-radius: 4px; color: #7fd9a2; font-size: 16px; line-height: 1; padding: 4px 8px; cursor: pointer; flex: 0 0 auto; }
 #audio-toggle.active { border-color: #00ff66; color: #00ff66; }
 .call-indicator { color: #ff7a5c; font-size: 11px; white-space: nowrap; }
+#sound-toggle, #sound-mute, #sound-test { background: transparent; border: 1px solid #0a3d1f; border-radius: 4px; color: #7fd9a2; font-size: 13px; line-height: 1; padding: 4px 6px; cursor: pointer; flex: 0 0 auto; }
+#sound-toggle.active { border-color: #00ff66; color: #00ff66; }
+.sound-state { color: #3fd07f; font-size: 11px; white-space: nowrap; }
+#soundVolume { width: 72px; accent-color: #00ff66; }
+#call { background: transparent; border: 1px solid #0a3d1f; border-radius: 4px; color: #7fd9a2; font-size: 16px; line-height: 1; padding: 4px 8px; cursor: pointer; flex: 0 0 auto; }
+#call.active { border-color: #00ff66; color: #00ff66; }
+.call-panel { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 14px; border-top: 1px solid #0a3d1f; background: #010603; color: #7fd9a2; font-size: 12px; }
+.call-panel[hidden] { display: none; }
+.call-panel p { flex-basis: 100%; margin: 0; color: #3fd07f; }
+.call-panel button { background: transparent; border: 1px solid #0a3d1f; color: #7fd9a2; padding: 3px 6px; }
+.call-state { color: #c8ffd7; }
+.call-phase { white-space: nowrap; }
+.call-phase.recording { color: #ff7a5c; }
+.call-phase.listening { color: #00ff66; }
+.call-phase.speaking { color: #7fd9a2; }
+.house-listening-controls { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; border: 1px solid #0a3d1f; padding: 6px; }
+.house-listening-controls legend { color: #c8ffd7; padding: 0 4px; }
+.house-listening-controls label { color: #3fd07f; font-size: 11px; }
+.house-listening-controls input, .house-listening-controls select { background: #010603; border: 1px solid #0a3d1f; color: #c8ffd7; padding: 3px 5px; }
+.house-listening-controls input[type="range"] { width: 72px; padding: 0; }
+.house-listening-controls input[type="number"] { width: 64px; }
+.house-listening-controls button { background: transparent; border: 1px solid #0a3d1f; color: #7fd9a2; padding: 3px 6px; }
+.house-listening-controls p { flex-basis: 100%; color: #3fd07f; font-size: 11px; }
+.house-listening-indicator { color: #ff7a5c; font-size: 11px; white-space: nowrap; }
+.house-state { color: #3fd07f; font-size: 11px; white-space: nowrap; }
 .camera-panel { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-top: 1px solid #0a3d1f; background: #010603; }
 .camera-panel[hidden] { display: none; }
 .camera-panel video { width: 96px; height: 72px; object-fit: cover; border: 1px solid #0a3d1f; background: #000; }

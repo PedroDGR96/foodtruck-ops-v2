@@ -15,7 +15,7 @@ import { Controller } from "@hotwired/stimulus"
 // Assistant replies may carry an `@file:name` / `@fim` block; the client
 // downloads the produced file and clips the block out of display and speech.
 export default class extends Controller {
-  static targets = ["log", "form", "input", "attach", "mic", "mode", "camera", "cameraPanel", "cameraPreview", "cameraSnapshot", "audioToggle", "callIndicator", "lookRequest", "lookCountdown", "autoLook", "autoLookInterval"]
+  static targets = ["log", "form", "input", "attach", "mic", "mode", "camera", "cameraPanel", "cameraPreview", "cameraSnapshot", "audioToggle", "callIndicator", "lookRequest", "lookCountdown", "autoLook", "autoLookInterval", "soundToggle", "soundMute", "soundVolume", "soundState", "soundTest", "playResponse", "callButton", "callPanel", "callState", "callRecording", "callListening", "callSpeaking", "callMute", "callStop", "callHear", "houseMode", "houseWakeWord", "houseVadThreshold", "houseSilence", "houseStart", "houseState", "houseIndicator", "housePanic"]
 
   connect() {
     this.host = this.formTarget.dataset.host || "user@bento"
@@ -28,6 +28,8 @@ export default class extends Controller {
     this.rendered = new Set()
     this.synced = false
     this.pendingImage = null
+    const renderedResponses = Array.from(this.logTarget.querySelectorAll('[data-bento-role="assistant"][data-bento-content]'))
+    this.lastResponseText = renderedResponses.length ? renderedResponses[renderedResponses.length - 1].dataset.bentoContent : ""
     this.logTarget.querySelectorAll(".ln[data-bento-id]")
       .forEach((el) => this.rendered.add(el.dataset.bentoId))
     this.attempts = 0
@@ -41,17 +43,37 @@ export default class extends Controller {
     this.autoLookCountdownTimer = null
     this.lookRequestActive = false
     this.audioEnabled = this.loadAudioEnabled()
-    this.pagehideHandler = () => {
-      this.stopCamera()
-      this.cancelRecording()
-    }
+    this.soundEnabled = this.loadSoundEnabled()
+    this.soundMuted = this.loadSoundMuted()
+    this.soundVolume = this.loadSoundVolume()
+    this.soundGeneration = 0
+    this.callActive = false
+    this.callMuted = false
+    this.callPhase = "ready"
+    this.houseListeningMode = this.loadHouseListeningMode()
+    this.houseWakeWord = this.loadHouseWakeWord()
+    this.houseVadThreshold = this.loadHouseVadThreshold()
+    this.houseSilenceMs = this.loadHouseSilenceMs()
+    this.houseListeningActive = false
+    this.houseListeningPending = false
+    this.houseListeningGeneration = 0
+    this.houseListeningStream = null
+    this.houseListeningContext = null
+    this.houseListeningAnalyser = null
+    this.houseListeningFrame = null
+    this.houseListeningRecorder = null
+    this.houseListeningChunks = []
+    this.houseListeningAbortController = null
+    this.houseSpeechActive = false
+    this.houseSpeechStartedAt = null
+    this.houseSilenceStartedAt = null
+    this.houseProcessing = false
+    this.houseTurnBusy = false
+    this.pagehideHandler = () => this.panicStop()
     window.addEventListener("pagehide", this.pagehideHandler)
     this.visibilityHandler = () => {
       if (document.visibilityState === "visible") this.reconcile()
-      else {
-        this.stopCamera()
-        this.cancelRecording()
-      }
+      else this.stopCall()
     }
     document.addEventListener("visibilitychange", this.visibilityHandler)
     // The reply audio plays through an AudioContext; browsers only run it
@@ -70,8 +92,15 @@ export default class extends Controller {
     this.logTarget.addEventListener("click", this.downloadHandler)
     this.modeTarget.addEventListener("change", this.modeHandler)
     this.setCameraActive(false)
+    if (this.houseModeTarget) this.houseModeTarget.value = this.houseListeningMode
+    if (this.houseWakeWordTarget) this.houseWakeWordTarget.value = this.houseWakeWord
+    if (this.houseVadThresholdTarget) this.houseVadThresholdTarget.value = String(this.houseVadThreshold)
+    if (this.houseSilenceMsTarget) this.houseSilenceMsTarget.value = String(this.houseSilenceMs)
     this.setAudioEnabledState()
-    this.setAudioState(this.speech ? "som liga ao tocar" : "som off")
+    this.setSoundState()
+    this.setCallState(false)
+    this.setHouseState()
+    this.setAudioState(this.soundEnabled ? "som pronto após interação" : "som off")
     this.scrollBottom()
   }
 
@@ -83,14 +112,355 @@ export default class extends Controller {
     document.removeEventListener("keydown", this.unlockHandler)
     this.logTarget.removeEventListener("click", this.downloadHandler)
     this.modeTarget.removeEventListener("change", this.modeHandler)
-    this.stopCamera()
-    this.cancelRecording()
+    this.panicStop()
     if (this.audioCtx) this.audioCtx.close()
     clearTimeout(this.timeout)
   }
 
+  setCallState(active) {
+    this.callActive = active
+    if (this.callButtonTarget) {
+      this.callButtonTarget.classList.toggle("active", active)
+      this.callButtonTarget.setAttribute("aria-pressed", active ? "true" : "false")
+      this.callButtonTarget.title = active ? "encerrar chamada" : "iniciar chamada"
+    }
+    if (this.callPanelTarget) this.callPanelTarget.hidden = !active
+    this.setAudioEnabledState()
+    this.setCallPhase(active ? "listening" : "ready")
+    this.setHouseState()
+  }
+
+  setCallPhase(phase) {
+    this.callPhase = phase
+    const active = this.callActive && !this.callMuted
+    if (this.callStateTarget) this.callStateTarget.textContent = this.callMuted ? "chamada muda" : (active ? "chamada ativa" : "pronta para push-to-talk")
+    if (this.callRecordingTarget) this.callRecordingTarget.hidden = !active || phase !== "recording"
+    if (this.callListeningTarget) this.callListeningTarget.hidden = !active || phase !== "listening"
+    if (this.callSpeakingTarget) this.callSpeakingTarget.hidden = !active || phase !== "speaking"
+  }
+
+  toggleCall() {
+    if (this.callActive) this.stopCall()
+    else this.setCallState(true)
+  }
+
+  stopCall() {
+    this.stopHouseListening()
+    this.setCallState(false)
+    this.callMuted = false
+    this.cancelRecording()
+    this.stopSpeaking()
+    this.setCallPhase("ready")
+  }
+
+  toggleCallMute() {
+    this.callMuted = !this.callMuted
+    if (this.callMuted) {
+      this.stopHouseListening()
+      this.cancelRecording()
+      this.stopSpeaking()
+    }
+    this.setCallPhase(this.callMuted ? "ready" : "listening")
+  }
+
+  panicStop() {
+    this.stopCall()
+    this.stopCamera()
+    this.clearAutoLook()
+    this.callMuted = false
+    this.setCallState(false)
+    this.setCallPhase("ready")
+  }
+
+  loadHouseListeningMode() {
+    try {
+      const stored = window.localStorage.getItem("bento-house-listening-mode")
+      return stored === "wake" || stored === "continuous" ? stored : "off"
+    } catch (_) {
+      return "off"
+    }
+  }
+
+  loadHouseWakeWord() {
+    try {
+      const stored = window.localStorage.getItem("bento-house-wake-word")
+      return stored?.trim() || "Bento"
+    } catch (_) {
+      return "Bento"
+    }
+  }
+
+  loadHouseVadThreshold() {
+    try {
+      const value = Number(window.localStorage.getItem("bento-house-vad-threshold"))
+      return Number.isFinite(value) && value >= 0.005 && value <= 0.08 ? value : 0.015
+    } catch (_) {
+      return 0.015
+    }
+  }
+
+  loadHouseSilenceMs() {
+    try {
+      const value = Number(window.localStorage.getItem("bento-house-silence-ms"))
+      return Number.isInteger(value) && value >= 400 && value <= 5000 ? value : 1200
+    } catch (_) {
+      return 1200
+    }
+  }
+
+  setHouseMode() {
+    const selected = this.houseModeTarget.value
+    this.houseListeningMode = selected === "wake" || selected === "continuous" ? selected : "off"
+    try {
+      window.localStorage.setItem("bento-house-listening-mode", this.houseListeningMode)
+    } catch (_) {}
+    if (this.houseListeningMode === "off") this.stopHouseListening()
+    this.setHouseState()
+    return this.houseListeningMode
+  }
+
+  configureHouseListening() {
+    const wakeWord = this.houseWakeWordTarget.value.trim()
+    const threshold = Number(this.houseVadThresholdTarget.value)
+    const silenceMs = Number(this.houseSilenceMsTarget.value)
+    if (this.houseListeningMode === "wake" && !wakeWord) return false
+    if (!Number.isFinite(threshold) || threshold < 0.005 || threshold > 0.08) return false
+    if (!Number.isInteger(silenceMs) || silenceMs < 400 || silenceMs > 5000) return false
+    this.houseWakeWord = wakeWord || this.houseWakeWord
+    this.houseVadThreshold = threshold
+    this.houseSilenceMs = silenceMs
+    try {
+      window.localStorage.setItem("bento-house-wake-word", this.houseWakeWord)
+      window.localStorage.setItem("bento-house-vad-threshold", String(threshold))
+      window.localStorage.setItem("bento-house-silence-ms", String(silenceMs))
+    } catch (_) {}
+    return true
+  }
+
+  setHouseState() {
+    const active = this.houseListeningActive && this.callActive && !this.callMuted
+    if (this.houseStartTarget) {
+      this.houseStartTarget.textContent = active ? "Parar escuta" : "Ativar escuta local"
+      this.houseStartTarget.setAttribute("aria-pressed", active ? "true" : "false")
+    }
+    if (this.houseIndicatorTarget) {
+      this.houseIndicatorTarget.hidden = !active
+      this.houseIndicatorTarget.textContent = active ? "● sempre escutando — local" : ""
+    }
+    if (this.houseStateTarget) {
+      this.houseStateTarget.textContent = active ? (this.houseProcessing ? "processando localmente" : "escuta contínua local") : "desligado"
+    }
+  }
+
+  toggleHouseListening() {
+    if (this.houseListeningActive) this.stopHouseListening()
+    else this.startHouseListening()
+  }
+
+  async startHouseListening() {
+    if (this.houseListeningActive || this.houseListeningPending) return false
+    if (!this.callActive || this.callMuted) return false
+    if (this.recorder || this.recordingPending) return false
+    if (this.houseListeningMode === "off" || !this.configureHouseListening()) return false
+    if (!this.stt || !navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+      this.setHouseState()
+      return false
+    }
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext
+    if (!AudioContextClass) return false
+
+    const generation = ++this.houseListeningGeneration
+    this.houseListeningPending = true
+    this.houseListeningStream = null
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false })
+      if (generation !== this.houseListeningGeneration) {
+        stream.getTracks().forEach((track) => track.stop())
+        return false
+      }
+      this.houseListeningStream = stream
+      this.houseListeningContext = new AudioContextClass()
+      await this.houseListeningContext.resume()
+      const analyser = this.houseListeningContext.createAnalyser()
+      analyser.fftSize = 1024
+      this.houseListeningAnalyser = analyser
+      this.houseListeningSamples = new Float32Array(analyser.fftSize)
+      this.houseListeningContext.createMediaStreamSource(stream).connect(analyser)
+      this.houseListeningActive = true
+      this.houseListeningPending = false
+      this.houseListeningAbortController = new window.AbortController()
+      this.houseListeningRecorder = null
+      this.houseListeningChunks = []
+      this.houseSpeechActive = false
+      this.houseSpeechStartedAt = null
+      this.houseSilenceStartedAt = null
+      this.houseProcessing = false
+      this.houseTurnBusy = false
+      this.setHouseState()
+      this.scanHouseAudio(generation)
+      return true
+    } catch (_) {
+      if (generation === this.houseListeningGeneration) this.stopHouseListening()
+      return false
+    } finally {
+      if (generation === this.houseListeningGeneration) this.houseListeningPending = false
+    }
+  }
+
+  scanHouseAudio(generation = this.houseListeningGeneration) {
+    if (!this.houseListeningActive || generation !== this.houseListeningGeneration || !this.houseListeningAnalyser) return
+    this.houseListeningAnalyser.getFloatTimeDomainData(this.houseListeningSamples)
+    let energy = 0
+    for (const sample of this.houseListeningSamples) energy += sample * sample
+    const level = Math.sqrt(energy / this.houseListeningSamples.length)
+    const now = performance.now()
+    const speaking = level >= this.houseVadThreshold && !this.houseProcessing && !this.houseTurnBusy
+    if (speaking) {
+      this.houseSilenceStartedAt = null
+      if (!this.houseSpeechActive && !this.startHouseUtterance(generation)) return
+    } else if (this.houseSpeechActive) {
+      this.houseSilenceStartedAt ||= now
+      if (now - this.houseSilenceStartedAt >= this.houseSilenceMs) this.finishHouseUtterance(generation)
+    }
+    this.houseListeningFrame = window.requestAnimationFrame(() => this.scanHouseAudio(generation))
+  }
+
+  startHouseUtterance(generation) {
+    if (!this.houseListeningActive || generation !== this.houseListeningGeneration || this.houseProcessing || this.houseTurnBusy) return false
+    this.houseSpeechActive = true
+    this.houseSpeechStartedAt = performance.now()
+    this.houseListeningChunks = []
+    try {
+      this.houseListeningRecorder = this.newHouseRecorder(generation)
+      this.houseListeningRecorder.start()
+      return true
+    } catch (_) {
+      this.stopHouseListening()
+      return false
+    }
+  }
+
+  newHouseRecorder(generation) {
+    const mimeType = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm"].find((type) => window.MediaRecorder.isTypeSupported(type))
+    const recorder = new window.MediaRecorder(this.houseListeningStream, mimeType ? { mimeType } : {})
+    recorder.addEventListener("dataavailable", (event) => {
+      if (generation === this.houseListeningGeneration && this.houseSpeechActive && event.data.size) this.houseListeningChunks.push(event.data)
+    })
+    recorder.addEventListener("stop", () => this.processHouseUtterance(generation, recorder))
+    return recorder
+  }
+
+  finishHouseUtterance(generation) {
+    if (!this.houseSpeechActive || generation !== this.houseListeningGeneration) return
+    this.houseSpeechActive = false
+    this.houseSilenceStartedAt = null
+    if (this.houseListeningRecorder && this.houseListeningRecorder.state !== "inactive") this.houseListeningRecorder.stop()
+  }
+
+  async processHouseUtterance(generation, recorder) {
+    if (generation !== this.houseListeningGeneration || !this.houseListeningActive) return
+    this.houseProcessing = true
+    this.houseListeningRecorder = null
+    const chunks = this.houseListeningChunks || []
+    this.houseListeningChunks = []
+    this.houseProcessing = true
+    this.setHouseState()
+    let blob = chunks.length ? new Blob(chunks, { type: recorder.mimeType || "audio/webm" }) : null
+    chunks.length = 0
+    try {
+      const text = blob ? await this.transcribeHouseAudio(blob, this.houseListeningAbortController?.signal) : ""
+      if (generation !== this.houseListeningGeneration || !this.houseListeningActive || this.callMuted) return
+      const recognized = this.houseListeningMode === "wake" ? this.stripWakeWord(text) : text.trim()
+      if (recognized) {
+        this.houseTurnBusy = true
+        this.postMessage(recognized)
+      }
+    } finally {
+      blob = null
+      this.houseProcessing = false
+      if (generation === this.houseListeningGeneration) {
+        this.houseSpeechActive = false
+        this.setHouseState()
+      }
+    }
+  }
+
+  async transcribeHouseAudio(blob, signal) {
+    const endpoint = new URL("/v1/chat/transcribe", window.location.origin)
+    if (endpoint.origin !== window.location.origin) return ""
+    const csrf = document.querySelector('meta[name="csrf-token"]')?.content || ""
+    try {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": blob.type, "X-CSRF-Token": csrf },
+        body: blob,
+        signal
+      })
+      if (!response.ok) return ""
+      const payload = await response.json().catch(() => null)
+      return String(payload?.text || "").trim()
+    } catch (_) {
+      return ""
+    }
+  }
+
+  normalizeHouseToken(value) {
+    return String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").trim().replace(/\s+/g, " ")
+  }
+
+  stripWakeWord(text) {
+    const words = String(text || "").trim().split(/\s+/).filter(Boolean)
+    const wakeWords = this.normalizeHouseToken(this.houseWakeWord).split(" ").filter(Boolean)
+    if (!words.length || !wakeWords.length) return ""
+    const normalized = words.map((word) => this.normalizeHouseToken(word))
+    if (normalized.length < wakeWords.length || !wakeWords.every((word, offset) => normalized[offset] === word)) return ""
+    return words.slice(wakeWords.length).join(" ").trim()
+  }
+
+  stopHouseListening() {
+    this.houseListeningGeneration += 1
+    this.houseListeningActive = false
+    this.houseListeningPending = false
+    this.houseTurnBusy = false
+    this.houseProcessing = false
+    this.houseSpeechActive = false
+    this.houseSpeechStartedAt = null
+    this.houseSilenceStartedAt = null
+    if (this.houseListeningAbortController) {
+      try { this.houseListeningAbortController.abort() } catch (_) {}
+    }
+    this.houseListeningAbortController = null
+    if (this.houseListeningFrame) {
+      try { window.cancelAnimationFrame(this.houseListeningFrame) } catch (_) {}
+    }
+    this.houseListeningFrame = null
+    if (this.houseListeningRecorder && this.houseListeningRecorder.state !== "inactive") {
+      try { this.houseListeningRecorder.stop() } catch (_) {}
+    }
+    this.houseListeningRecorder = null
+    this.houseListeningChunks = []
+    if (this.houseListeningStream) {
+      try {
+        this.houseListeningStream.getTracks().forEach((track) => {
+          try { track.stop() } catch (_) {}
+        })
+      } catch (_) {}
+    }
+    this.houseListeningStream = null
+    this.houseListeningAnalyser = null
+    this.houseListeningSamples = null
+    if (this.houseListeningContext) {
+      try {
+        const closing = this.houseListeningContext.close()
+        if (closing?.catch) closing.catch(() => {})
+      } catch (_) {}
+    }
+    this.houseListeningContext = null
+    this.setHouseState()
+  }
+
   unlock() {
-    if (!this.speech) return
+    if (!this.soundEnabled) return
     const Ctx = window.AudioContext || window.webkitAudioContext
     if (!Ctx) {
       this.setAudioState("som indisponível")
@@ -108,6 +478,110 @@ export default class extends Controller {
   setAudioState(state) {
     const bar = document.querySelector("#bar .st")
     if (bar) bar.textContent = `── ${state}`
+  }
+
+  playLastResponse() {
+    if (!this.lastResponseText) {
+      if (!this.covert) this.consoleLine("[audio] ainda não há resposta para tocar", "err")
+      return
+    }
+    this.speak(this.lastResponseText, { prompt: "play-response" })
+  }
+
+  loadSoundEnabled() {
+    try {
+      return window.localStorage.getItem("bento-sound-enabled") === "1"
+    } catch (_) {
+      return false
+    }
+  }
+
+  loadSoundMuted() {
+    try {
+      return window.localStorage.getItem("bento-sound-muted") === "1"
+    } catch (_) {
+      return false
+    }
+  }
+
+  loadSoundVolume() {
+    try {
+      const value = Number(window.localStorage.getItem("bento-sound-volume"))
+      return Number.isFinite(value) && value >= 0 && value <= 1 ? value : 0.5
+    } catch (_) {
+      return 0.5
+    }
+  }
+
+  setSoundState() {
+    if (this.soundToggleTarget) {
+      this.soundToggleTarget.classList.toggle("active", this.soundEnabled)
+      this.soundToggleTarget.setAttribute("aria-pressed", this.soundEnabled ? "true" : "false")
+      this.soundToggleTarget.title = this.soundEnabled ? "desativar som" : "ativar som"
+    }
+    if (this.soundMuteTarget) {
+      this.soundMuteTarget.textContent = this.soundMuted ? "🔇" : "🔈"
+      this.soundMuteTarget.title = this.soundMuted ? "ativar áudio" : "silenciar"
+    }
+    if (this.soundVolumeTarget) this.soundVolumeTarget.value = this.soundVolume
+    if (this.soundStateTarget) this.soundStateTarget.textContent = !this.soundEnabled ? "som off" : (this.soundMuted ? "som mudo" : "som ligado")
+  }
+
+  toggleSound() {
+    this.stopSpeaking()
+    this.soundEnabled = !this.soundEnabled
+    this.setSoundState()
+    try {
+      window.localStorage.setItem("bento-sound-enabled", this.soundEnabled ? "1" : "0")
+    } catch (_) {
+      return this.soundEnabled
+    }
+    return this.soundEnabled
+  }
+
+  toggleSoundMute() {
+    this.soundMuted = !this.soundMuted
+    this.setSoundState()
+    if (this.soundMuted) this.stopSpeaking()
+    try {
+      window.localStorage.setItem("bento-sound-muted", this.soundMuted ? "1" : "0")
+    } catch (_) {
+      return this.soundMuted
+    }
+    return this.soundMuted
+  }
+
+  setSoundVolume(value) {
+    const volume = Number(value)
+    if (!Number.isFinite(volume) || volume < 0 || volume > 1) return
+    this.soundVolume = volume
+    if (this.audioGain) this.audioGain.gain.value = this.soundMuted ? 0 : volume
+    try {
+      window.localStorage.setItem("bento-sound-volume", String(volume))
+    } catch (_) {
+      return volume
+    }
+  }
+
+  testSound() {
+    if (!this.soundEnabled) {
+      if (!this.covert) this.consoleLine("[audio] ative a saída de som primeiro", "err")
+      return
+    }
+    this.unlock()
+    this.speak("Este é um teste de som do Bento.", { prompt: "/som" })
+  }
+
+  stopAudioSource() {
+    if (this.bufferSource) {
+      try { this.bufferSource.stop() } catch (_) {}
+      this.bufferSource = null
+    }
+  }
+
+  stopSpeaking() {
+    this.soundGeneration += 1
+    this.stopAudioSource()
   }
 
   loadMode() {
@@ -155,6 +629,7 @@ export default class extends Controller {
     const raw = this.inputTarget.value
     const text = raw.trim()
     if (!text || this.inputTarget.disabled) return
+    this.stopSpeaking()
     this.clearAutoLook()
     this.inputTarget.value = ""
     this.inputTarget.focus()
@@ -590,12 +1065,13 @@ export default class extends Controller {
       this.audioToggleTarget.setAttribute("aria-pressed", this.audioEnabled ? "true" : "false")
       this.audioToggleTarget.title = this.audioEnabled ? "desativar áudio" : "ativar áudio"
     }
-    if (this.micTarget) this.micTarget.hidden = !this.stt || !this.audioEnabled
+    if (this.micTarget) this.micTarget.hidden = !this.stt || (!this.audioEnabled && !this.callActive)
   }
 
   toggleAudio() {
     this.audioEnabled = !this.audioEnabled
     this.cancelRecording()
+    if (!this.audioEnabled) this.stopHouseListening()
     this.setAudioEnabledState()
     try {
       window.localStorage.setItem("bento-audio-enabled", this.audioEnabled ? "1" : "0")
@@ -605,16 +1081,9 @@ export default class extends Controller {
     return this.audioEnabled
   }
 
-  setCallState(active) {
-    if (this.callIndicatorTarget) this.callIndicatorTarget.hidden = !active
-    if (this.micTarget) {
-      this.micTarget.classList.toggle("recording", active)
-      this.micTarget.title = active ? "parar gravação" : "gravar áudio (STT)"
-    }
-  }
-
   async toggleRecording() {
-    if (!this.stt || !this.audioEnabled) return
+    if (!this.stt || (!this.audioEnabled && !this.callActive)) return
+    if (this.houseListeningActive) return
     if (this.recordingPending) {
       this.cancelRecording()
       return
@@ -645,7 +1114,7 @@ export default class extends Controller {
       })
       this.recorder.addEventListener("stop", () => this.transcribeRecording())
       this.recorder.start()
-      this.setCallState(true)
+      if (this.callActive) this.setCallPhase("recording")
     } catch (error) {
       if (generation === this.recordingGeneration) {
         this.cancelRecording()
@@ -659,11 +1128,11 @@ export default class extends Controller {
 
   stopRecording() {
     if (!this.recorder) {
-      this.setCallState(false)
+      if (this.callActive) this.setCallPhase("listening")
       return
     }
     if (this.stoppingRecording) {
-      this.setCallState(false)
+      if (this.callActive) this.setCallPhase("listening")
       return
     }
     this.stoppingRecording = true
@@ -675,7 +1144,7 @@ export default class extends Controller {
       this.stoppingRecording = false
       this.releaseRecordingStream()
     }
-    this.setCallState(false)
+    if (this.callActive) this.setCallPhase("listening")
   }
 
   cancelRecording() {
@@ -693,7 +1162,7 @@ export default class extends Controller {
       }
     }
     this.releaseRecordingStream()
-    this.setCallState(false)
+    if (this.callActive && !this.callMuted) this.setCallPhase("listening")
   }
 
   async transcribeRecording() {
@@ -703,7 +1172,7 @@ export default class extends Controller {
     this.recorder = null
     this.recordingChunks = []
     this.releaseRecordingStream()
-    this.setCallState(false)
+    if (this.callActive) this.setCallPhase("listening")
     if (!recorder || !chunks.length) return
 
     const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" })
@@ -782,27 +1251,46 @@ export default class extends Controller {
   // lists zero speech voices, Android blocks async synthesis — a fetched WAV
   // depends on neither. Only the newest reply jumps the queue.
   async speak(text, options = {}) {
-    if (!this.speech || !text || !this.audioCtx) return
-    if (this.bufferSource) {
-      try { this.bufferSource.stop() } catch (_) { /* already stopped */ }
-      this.bufferSource = null
-    }
+    if (!this.soundEnabled || this.soundMuted || !text || !this.audioCtx) return
+    const generation = ++this.soundGeneration
+    this.stopAudioSource()
     try {
       const response = await fetch(`/v1/chat/speech?text=${encodeURIComponent(text)}`)
+      if (generation !== this.soundGeneration || !this.soundEnabled || this.soundMuted) return
       if (!response.ok) {
         if (!this.covert) this.consoleLine(`[audio] sem som (HTTP ${response.status})`, "err")
         return
       }
       const buffer = await response.arrayBuffer()
-      if (this.audioCtx.state === "suspended") await this.audioCtx.resume()
+      if (generation !== this.soundGeneration || !this.soundEnabled || this.soundMuted) return
+      if (this.audioCtx.state === "suspended") {
+        await this.audioCtx.resume()
+        if (generation !== this.soundGeneration || !this.soundEnabled || this.soundMuted) return
+      }
       const audio = await this.audioCtx.decodeAudioData(buffer)
+      if (generation !== this.soundGeneration || !this.soundEnabled || this.soundMuted) return
+      this.stopAudioSource()
       const source = this.audioCtx.createBufferSource()
       source.buffer = audio
-      source.connect(this.audioCtx.destination)
+      if (!this.audioGain) {
+        this.audioGain = this.audioCtx.createGain()
+        this.audioGain.connect(this.audioCtx.destination)
+      }
+      this.audioGain.gain.value = this.soundMuted ? 0 : this.soundVolume
+      source.connect(this.audioGain)
       this.bufferSource = source
-      source.onended = () => { if (this.bufferSource === source) this.bufferSource = null }
+      if (this.callActive) this.setCallPhase("speaking")
+      source.onended = () => {
+        if (this.bufferSource === source) this.bufferSource = null
+        if (this.callActive) this.setCallPhase("listening")
+      }
+      if (generation !== this.soundGeneration || !this.soundEnabled || this.soundMuted) {
+        this.stopAudioSource()
+        return
+      }
       source.start()
     } catch (_) {
+      if (generation === this.soundGeneration) this.stopAudioSource()
       if (!this.covert && options.prompt !== "/som") {
         this.consoleLine("[audio] falha ao reproduzir — tente /som", "err")
       }
@@ -854,9 +1342,10 @@ export default class extends Controller {
         } else {
           this.attempts = 0
         }
-        if (newAssistant && this.speech) {
+        if (newAssistant && this.soundEnabled && !this.callActive) {
           this.speak(this.attachFileBlock(newAssistant, newAssistant.content))
         }
+        if (this.houseListeningActive) this.houseTurnBusy = Boolean(orphan)
         return true
       }
 
@@ -886,9 +1375,10 @@ export default class extends Controller {
         this.attempts = 0
       }
 
-      if (lastNewAssistant && this.speech) {
+      if (lastNewAssistant && this.soundEnabled && !this.callActive) {
         this.speak(this.attachFileBlock(lastNewAssistant, lastNewAssistant.content))
       }
+      if (this.houseListeningActive) this.houseTurnBusy = Boolean(orphan)
       if (changed) this.scrollBottom()
       return true
     } finally {
@@ -912,8 +1402,10 @@ export default class extends Controller {
         .forEach((line) => this.appendLine("dim", "", `[stderr] ${line}`, row))
       this.attachFileBlock(row, row.content)
       const spoken = this.extractFileBlock(row.content)
-      const shown = (spoken ? spoken.spoken : row.content) || ""
-      String(shown)
+       const shown = (spoken ? spoken.spoken : row.content) || ""
+       this.lastResponseText = shown
+       String(shown)
+
         .split("\n").map((line) => line.trim()).filter(Boolean)
         .forEach((line) => this.appendLine("out", "", `=> ${line}`, row))
     }

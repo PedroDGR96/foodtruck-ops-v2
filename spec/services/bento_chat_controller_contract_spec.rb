@@ -61,17 +61,17 @@ RSpec.describe "Bento chat image upload contract" do
     expect(view).to include('data-action="click->bento-chat#toggleAudio"')
     expect(source).to include('window.localStorage.getItem("bento-audio-enabled")')
     expect(source).to include('window.localStorage.setItem("bento-audio-enabled", this.audioEnabled ? "1" : "0")')
-    expect(source).to include("if (!this.stt || !this.audioEnabled) return")
+    expect(source).to include("if (!this.stt || (!this.audioEnabled && !this.callActive)) return")
     expect(source).to include("this.setCallState(true)")
     expect(source).to include("this.cancelRecording()")
     expect(source).to include("navigator.mediaDevices.getUserMedia({ audio: true })")
-    expect(source).to include('this.pagehideHandler = () => {')
+    expect(source).to include('this.pagehideHandler = () => this.panicStop()')
     expect(source).to include("this.recordingGeneration += 1")
     expect(source).to include("stream.getTracks().forEach((track) => track.stop())")
   end
 
   it "cleans up before persisting audio preference and survives storage failures" do
-    toggle = source[/  toggleAudio\(\) \{\n(.*?)\n  \}\n\n  setCallState/m, 1]
+    toggle = source[/  toggleAudio\(\) \{\n(.*?)\n  \}\n\n  async toggleRecording/m, 1]
     expect(toggle.index("this.cancelRecording()")).to be < toggle.index("this.setAudioEnabledState()")
     expect(toggle.index("this.setAudioEnabledState()")).to be < toggle.index("localStorage.setItem")
     expect(source).to include("catch (_) {\n      return this.audioEnabled")
@@ -93,6 +93,71 @@ RSpec.describe "Bento chat image upload contract" do
     expect(source).to include("this.clearAutoLookTimers()")
     expect(source).to include("this.captureSnapshot()")
     expect(source).to include("this.lookRequestActive = false")
+  end
+
+  it "exposes independent opt-in sound output with mute, volume, test, and consent gates" do
+    expect(view).to include('id="sound-toggle"')
+    expect(view).to include('id="sound-mute"')
+    expect(view).to include('id="soundVolume"')
+    expect(view).to include('data-action="click->bento-chat#testSound"')
+    expect(source).to include('window.localStorage.getItem("bento-sound-enabled")')
+    expect(source).to include('window.localStorage.setItem("bento-sound-enabled", this.soundEnabled ? "1" : "0")')
+    expect(source).to include("if (!this.soundEnabled || this.soundMuted || !text || !this.audioCtx) return")
+    expect(source).to include("const generation = ++this.soundGeneration")
+    expect(source.scan("generation !== this.soundGeneration").length).to be >= 4
+    expect(source).to include("this.stopAudioSource()")
+    expect(source).to include("source.start()")
+    expect(source).to include("this.audioGain.gain.value = this.soundMuted ? 0 : this.soundVolume")
+    expect(source).to include("this.soundStateTarget.textContent")
+  end
+
+  it "exposes a distinct turn-based Call option with explicit phases and no ambient capture" do
+    expect(view).to include('id="call"')
+    expect(view).to include('id="call-panel"')
+    expect(view).to include('data-action="click->bento-chat#toggleCall"')
+    expect(view).to include('data-action="click->bento-chat#playLastResponse"')
+    expect(source).to include("toggleCall()")
+    expect(source).to include("stopCall()")
+    expect(source).to include("this.setCallPhase(\"recording\")")
+    expect(source).to include("this.setCallPhase(\"speaking\")")
+    expect(source).to include("this.soundEnabled && !this.callActive")
+    expect(source).to include("this.setCallState(false)")
+  end
+
+  it "exposes House Listening as a separate opt-in local-only mode with hard cleanup" do
+    expect(view).to include('id="house-mode"')
+    expect(view).to include('value="wake">Wake word + atividade de voz</option>')
+    expect(view).to include('value="continuous">Atividade de voz contínua</option>')
+    expect(view).to include('data-bento-chat-target="houseIndicator"')
+    expect(view).to include('data-action="click->bento-chat#toggleHouseListening"')
+    expect(view).to include('data-action="click->bento-chat#panicStop"')
+    expect(source).to include("this.houseListeningMode = this.loadHouseListeningMode()")
+    expect(source).to include("this.houseListeningActive = false")
+    expect(source).to include('navigator.mediaDevices.getUserMedia({ audio: true, video: false })')
+    expect(source).to include('new URL("/v1/chat/transcribe", window.location.origin)')
+    expect(source).to include("endpoint.origin !== window.location.origin")
+    expect(source).to include("this.houseListeningAbortController.abort()")
+    expect(source).to include("chunks.length = 0")
+    expect(source).to include("this.stopHouseListening()")
+    expect(source).to include("this.houseVadThreshold")
+    expect(source).to include("this.houseWakeWord")
+    expect(source).to include("this.stripWakeWord(text)")
+    expect(source).to include("this.houseIndicatorTarget.hidden = !active")
+    expect(source).to include("if (this.recorder || this.recordingPending) return false")
+    expect(source).to include("if (this.houseListeningActive) return")
+    expect(source).to include("await this.houseListeningContext.resume()")
+    expect(source).to include("normalized.length < wakeWords.length")
+  end
+
+  it "keeps normal Call stop independent from camera and Auto-look" do
+    stop_call = source[/  stopCall\(\) \{\n(.*?)\n  \}\n\n  toggleCallMute/m, 1]
+    panic_stop = source[/  panicStop\(\) \{\n(.*?)\n  \}\n\n  loadHouseListeningMode/m, 1]
+
+    expect(stop_call).not_to include("this.stopCamera()")
+    expect(stop_call).not_to include("this.clearAutoLook()")
+    expect(panic_stop).to include("this.stopCamera()")
+    expect(panic_stop).to include("this.clearAutoLook()")
+    expect(source).to include('this.pagehideHandler = () => this.panicStop()')
   end
 
   it "blocks sends while an image upload is pending" do
