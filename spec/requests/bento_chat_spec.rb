@@ -823,7 +823,7 @@ RSpec.describe "BentoChat", type: :request do
     end
 
     it "returns the synthesized WAV for the requested text" do
-      allow(BentoTts).to receive(:synthesize).with("oi bento").and_return("RIFFfakewave")
+      allow(BentoTts).to receive(:synthesize).with("oi bento", { voice: :male }).and_return("RIFFfakewave")
       login_as owner, scope: :user
 
       get "/v1/chat/speech", params: { text: "oi bento" }

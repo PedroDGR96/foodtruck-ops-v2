@@ -178,7 +178,7 @@ class BentoChatController < ApplicationController
     text = params[:text].to_s[0, 2000].strip
     return head(:no_content) if text.blank?
 
-    wav = BentoTts.synthesize(text)
+    wav = BentoTts.synthesize(text, voice: BentoTts.voice_for(current_user&.email))
     return head(:service_unavailable) if wav.nil?
 
     send_data wav, type: "audio/wav", disposition: "inline"

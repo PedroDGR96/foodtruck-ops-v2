@@ -25,10 +25,22 @@ module BentoTts
   # at either edge is removed (repetitively) before a token is counted.
   EDGE_PUNCTUATION = Regexp.escape(".,!?;:\"'()[]-*_").freeze
 
-  # Env names for the per-language neural TTS endpoints (host piper daemons).
-  # When unset, synthesis falls back to the in-container espeak-ng.
+  # Env names for the per-language, per-gender neural TTS endpoints (host
+  # piper daemons). The gendered key is preferred; the generic per-language key
+  # is a fallback for setups that run a single voice. When none is set,
+  # synthesis falls back to the in-container espeak-ng.
   PT_URL_ENV = "TTS_PT_URL".freeze
   EN_URL_ENV = "TTS_EN_URL".freeze
+  PT_FEMALE_URL_ENV = "TTS_PT_F_URL".freeze
+  PT_MALE_URL_ENV = "TTS_PT_M_URL".freeze
+  EN_FEMALE_URL_ENV = "TTS_EN_F_URL".freeze
+  EN_MALE_URL_ENV = "TTS_EN_M_URL".freeze
+
+  # Profiles that always get a female voice (Pedro's owner account); everyone
+  # else defaults to male. Extra emails can be appended with BENTO_FEMALE_EMAILS
+  # (comma-separated), applied case-insensitively.
+  FEMALE_PROFILES = %w[n@bentolocal.local].freeze
+  FEMALE_EMAILS_ENV = "BENTO_FEMALE_EMAILS".freeze
 
   TTS_OPEN_TIMEOUT = 0.5
   TTS_READ_TIMEOUT = 10
@@ -46,21 +58,40 @@ module BentoTts
     (pt > en || accents >= 2) ? "pt-BR" : "en-US"
   end
 
-  # Synthesize text to a WAV byte string. Prefers the per-language neural TTS
-  # daemon when its URL is configured, and falls back to the container's
-  # espeak-ng on service absence or failure so replies are never silenced.
-  def synthesize(text, speed: 160)
+  # Synthesize text to a WAV byte string. Prefers the neural TTS daemon for the
+  # detected language and requested voice (male by default), and falls back to
+  # the container's espeak-ng on service absence or failure so replies are
+  # never silenced.
+  def synthesize(text, speed: 160, voice: :male)
     text = text.to_s
     lang = detect_lang(text)
-    url = service_url(lang)
+    url = service_url(lang, voice)
     url ? synthesize_via_service(url, text) : espeak_synthesize(text, lang, speed)
   rescue Timeout::Error, Errno::ECONNREFUSED, Errno::EHOSTUNREACH, SocketError
     espeak_synthesize(text, lang, speed)
   end
 
-  def service_url(lang)
-    url = ENV.fetch(lang == "pt-BR" ? PT_URL_ENV : EN_URL_ENV, "")
+  # Maps a usable account email to the voice it should hear: female for the
+  # profiles in FEMALE_PROFILES (plus any BENTO_FEMALE_EMAILS), male otherwise.
+  def voice_for(email)
+    email = email.to_s.downcase
+    female = FEMALE_PROFILES.include?(email) ||
+             ENV.fetch(FEMALE_EMAILS_ENV, "").split(",").map(&:strip).map(&:downcase).include?(email)
+    female ? :female : :male
+  end
+
+  def service_url(lang, voice = :male)
+    gendered = ENV.fetch(gendered_url_env(lang, voice), "")
+    url = gendered.presence || ENV.fetch(lang == "pt-BR" ? PT_URL_ENV : EN_URL_ENV, "")
     url.presence
+  end
+
+  def gendered_url_env(lang, voice)
+    if lang == "pt-BR"
+      voice == :female ? PT_FEMALE_URL_ENV : PT_MALE_URL_ENV
+    else
+      voice == :female ? EN_FEMALE_URL_ENV : EN_MALE_URL_ENV
+    end
   end
 
   # POST the plain text to the piper daemon; returns the raw WAV byte string.
