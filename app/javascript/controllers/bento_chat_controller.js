@@ -37,6 +37,7 @@ export default class extends Controller {
     this.historyReloadPending = false
     this.historyReloadAbortController = null
     this.reconcileAbortController = null
+    this.chatAbortController = null
     this.cameraGeneration = 0
     this.cameraPending = false
     this.recordingGeneration = 0
@@ -694,7 +695,9 @@ export default class extends Controller {
     const controller = new window.AbortController()
     this.historyReloadAbortController = controller
     this.historyReloadPending = true
+    let historyReloadTimeout = null
     try {
+      historyReloadTimeout = setTimeout(() => controller.abort(), this.requestTimeoutMs || 120000)
       const response = await fetch("/v1/chat/messages", { signal: controller.signal })
       if (!response.ok || controller.signal.aborted || generation !== this.historyGeneration) return false
       const rows = await response.json()
@@ -707,6 +710,7 @@ export default class extends Controller {
     } catch (_) {
       return false
     } finally {
+      clearTimeout(historyReloadTimeout)
       if (this.historyReloadAbortController === controller) this.historyReloadAbortController = null
       this.historyReloadPending = false
     }
@@ -997,18 +1001,37 @@ export default class extends Controller {
   }
 
   send(event) {
-    event.preventDefault()
+    event?.preventDefault?.()
     if (this.uploadingImage) {
       if (!this.covert) this.consoleLine("[worker] aguarde o envio da imagem", "dim")
       return
     }
-    const raw = this.inputTarget.value
-    const text = raw.trim()
-    if (!text || this.inputTarget.disabled) return
-    this.stopSpeaking()
-    this.clearAutoLook()
-    this.inputTarget.value = ""
-    this.inputTarget.focus()
+    let text = ""
+    try {
+      const raw = this.inputTarget.value
+      text = raw.trim()
+      if (this.inputTarget.disabled) {
+        if (!this.uploadingImage && !this.chatAbortController) {
+          // Stale lock with no request in flight — release it and dispatch
+          // instead of silently dropping the user's Enter.
+          this.inputTarget.disabled = false
+          this.inputTarget.focus()
+          if (!this.covert) this.consoleLine("[worker] linha destravada — enviando…", "dim")
+        } else {
+          if (!this.covert) this.consoleLine("[worker] linha ocupada — resposta anterior ainda em andamento", "dim")
+          return
+        }
+      }
+      if (!text) return
+      this.stopSpeaking()
+      this.clearAutoLook()
+      this.inputTarget.value = ""
+      this.inputTarget.focus()
+    } catch (_) {
+      // A preprocessing throw must never swallow the user's message silently.
+      if (!this.covert) this.consoleLine("[worker] falha ao enviar — tente novamente", "err")
+      return
+    }
 
     if (text[0] === "/") {
       this.runCommand(text)
@@ -1026,12 +1049,21 @@ export default class extends Controller {
       this.scrollBottom()
     }
 
+    const controller = new (window.AbortController || AbortController)()
+    const timeout = setTimeout(() => controller.abort(), this.requestTimeoutMs || 120000)
+    if (this.chatAbortController) {
+      try { this.chatAbortController.abort() } catch (_) {}
+    }
+    this.chatAbortController = controller
+
     fetch("/v1/chat/completions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(this.completionsBody(text))
+      body: JSON.stringify(this.completionsBody(text)),
+      signal: controller.signal
     })
       .then(async (response) => {
+        if (controller.signal.aborted) return
         if (!response.ok) {
           const payload = await response.json().catch(() => null)
           if (!this.covert) {
@@ -1044,14 +1076,21 @@ export default class extends Controller {
         this.reconcile()
       })
       .catch(() => {
-        // Network died under us (screen lock / background). The server keeps
-        // running; repair from the server instead of failing hard.
-        if (!this.covert) this.showPending("[worker] reconectando…")
+        // Network died under us (screen lock / background) or the upstream
+        // stalled past the cap. The server keeps running; repair from the
+        // server instead of failing hard.
+        if (!this.covert) {
+          this.showPending(controller.signal.aborted ? "[worker] demorou demais — reconectando…" : "[worker] reconectando…")
+        }
         this.scheduleReconcile(400)
       })
       .finally(() => {
-        this.inputTarget.disabled = false
-        this.inputTarget.focus()
+        clearTimeout(timeout)
+        if (this.chatAbortController === controller) {
+          this.chatAbortController = null
+          this.inputTarget.disabled = false
+          this.inputTarget.focus()
+        }
       })
   }
 
@@ -1111,10 +1150,15 @@ export default class extends Controller {
     this.cameraPending = true
     this.setActionState(this.cameraTarget, "loading")
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "user" },
-        audio: false
-      })
+      // Cap the permission prompt so a hung getUserMedia cannot leave the
+      // camera action on "loading" and the pending flag wedged forever.
+      const stream = await Promise.race([
+        navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "user" },
+          audio: false
+        }),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("getUserMedia timed out")), this.requestTimeoutMs || 20000))
+      ])
       if (generation !== this.cameraGeneration) {
         stream.getTracks().forEach((track) => track.stop())
         return
@@ -1319,12 +1363,16 @@ export default class extends Controller {
       form.append("file", downscaled.blob, downscaled.name)
       form.append("name", downscaled.name)
       const csrf = document.querySelector('meta[name="csrf-token"]')?.content || ""
+      const uploadController = new (window.AbortController || AbortController)()
+      const uploadTimeout = setTimeout(() => uploadController.abort(), this.requestTimeoutMs || 120000)
       fetch("/v1/chat/files", {
         method: "POST",
         headers: { "X-CSRF-Token": csrf },
-        body: form
+        body: form,
+        signal: uploadController.signal
       })
         .then(async (response) => {
+          if (uploadController.signal.aborted) return
           const payload = await response.json().catch(() => null)
           if (!response.ok) {
             if (!this.covert) this.consoleLine(`erro ao anexar imagem (HTTP ${response.status})`, "err")
@@ -1339,8 +1387,13 @@ export default class extends Controller {
           this.finishImageUpload()
         })
         .catch(() => {
-          if (!this.covert) this.consoleLine("erro ao anexar imagem (sem conexão)", "err")
+          if (!this.covert) {
+            this.consoleLine(uploadController.signal.aborted ? "anexo cancelado (demorou demais)" : "erro ao anexar imagem (sem conexão)", "err")
+          }
           this.finishImageUpload()
+        })
+        .finally(() => {
+          clearTimeout(uploadTimeout)
         })
     })
   }
@@ -1738,7 +1791,12 @@ export default class extends Controller {
     const generation = ++this.recordingGeneration
     this.recordingPending = true
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      // Cap the permission prompt so a hung getUserMedia cannot leave the
+      // mic PTT wedged on "recording pending" forever.
+      const stream = await Promise.race([
+        navigator.mediaDevices.getUserMedia({ audio: true }),
+        new Promise((_, reject) => setTimeout(() => reject(new Error("getUserMedia timed out")), this.requestTimeoutMs || 20000))
+      ])
       if (generation !== this.recordingGeneration) {
         stream.getTracks().forEach((track) => track.stop())
         return
@@ -1963,10 +2021,14 @@ export default class extends Controller {
   async reconcile() {
     if (this.reconciling) return false
     const generation = this.historyGeneration
-    const controller = new window.AbortController()
+    const controller = new (window.AbortController || AbortController)()
+    let reconcileTimeout = null
     this.reconcileAbortController = controller
     this.reconciling = true
     try {
+      // Cap the poll so a stalled /v1/chat/messages cannot wedge reconciling
+      // forever (stale anti-typing state, permanently hidden pending rows).
+      reconcileTimeout = setTimeout(() => controller.abort(), this.requestTimeoutMs || 120000)
       const response = await fetch("/v1/chat/messages", { signal: controller.signal })
       if (!response.ok || controller.signal.aborted || generation !== this.historyGeneration) return false
       const rows = await response.json()
@@ -2033,8 +2095,15 @@ export default class extends Controller {
       if (changed) this.scrollBottom()
       return true
     } catch (_) {
+      if (controller.signal.aborted && generation === this.historyGeneration && this.attempts < 999) {
+        // The poll stalled (upstream slow); keep the retry loop alive instead
+        // of letting an unanswered user row wedge future reconciles.
+        this.attempts += 1
+        this.scheduleReconcile(8000)
+      }
       return false
     } finally {
+      clearTimeout(reconcileTimeout)
       if (this.reconcileAbortController === controller) this.reconcileAbortController = null
       this.reconciling = false
     }
