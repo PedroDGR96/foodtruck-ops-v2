@@ -15,7 +15,7 @@ import { Controller } from "@hotwired/stimulus"
 // Assistant replies may carry an `@file:name` / `@fim` block; the client
 // downloads the produced file and clips the block out of display and speech.
 export default class extends Controller {
-  static targets = ["log", "form", "input", "attach", "mic", "mode", "camera", "cameraPanel", "cameraPreview", "cameraSnapshot", "audioToggle", "callIndicator", "lookRequest", "lookCountdown", "autoLook", "autoLookInterval", "soundToggle", "soundMute", "soundVolume", "soundState", "soundTest", "playResponse", "callButton", "callPanel", "callState", "callRecording", "callListening", "callSpeaking", "callMute", "callStop", "callHear", "callClose", "clearHistory", "stealthToggle", "houseMode", "houseWakeWord", "houseVadThreshold", "houseSilence", "houseStart", "houseState", "houseIndicator", "housePanic", "houseMenuLabel"]
+  static targets = ["log", "form", "input", "attach", "mic", "mode", "camera", "cameraPanel", "cameraPreview", "cameraSnapshot", "cameraClose", "audioToggle", "callIndicator", "lookRequest", "lookCountdown", "autoLook", "autoLookInterval", "soundToggle", "soundMute", "soundVolume", "soundState", "soundTest", "soundMenu", "soundMenuSummary", "playResponse", "callButton", "callPanel", "callState", "callRecording", "callListening", "callSpeaking", "callMute", "callStop", "callHear", "callClose", "clearHistory", "stealthToggle", "houseMode", "houseWakeWord", "houseVadThreshold", "houseSilence", "houseStart", "houseState", "houseIndicator", "housePanic", "houseMenu", "houseMenuSummary", "houseMenuLabel", "closeMenus"]
 
   connect() {
     this.host = this.formTarget.dataset.host || "user@bento"
@@ -77,16 +77,10 @@ export default class extends Controller {
     this.pagehideHandler = () => this.panicStop()
     window.addEventListener("pagehide", this.pagehideHandler)
     this.callKeydownHandler = (event) => {
-      if (event.key === "Escape" && this.callActive) {
-        event.preventDefault()
-        this.dismissCall()
-      }
+      if (event.key !== "Escape") return
+      if (this.dismissTransientMenus()) event.preventDefault()
     }
-    this.callOutsideHandler = (event) => {
-      if (!this.callActive) return
-      if (event.target.closest?.("#call-panel, #line, .camera-panel, #log")) return
-      this.dismissCall()
-    }
+    this.callOutsideHandler = (event) => this.dismissTransientMenus(event)
     document.addEventListener("keydown", this.callKeydownHandler)
     document.addEventListener("click", this.callOutsideHandler)
     this.visibilityHandler = () => {
@@ -174,14 +168,50 @@ export default class extends Controller {
   }
 
   callKeydownHandler(event) {
-    if (event.key !== "Escape" || !this.callActive) return false
+    if (event.key !== "Escape") return false
+    if (!this.dismissTransientMenus()) return false
     event.preventDefault()
-    return this.dismissCall()
+    return true
   }
 
   callOutsideHandler(event) {
-    if (!this.callActive || event.target.closest?.("#call-panel, #line, .camera-panel, #log")) return false
-    return this.dismissCall()
+    return this.dismissTransientMenus(event)
+  }
+
+  dismissTransientMenus(event = null) {
+    if (event?.target?.closest?.("#call-panel, #line, .camera-panel, #log, .option-menu")) return false
+    let dismissed = false
+    if (this.callActive) {
+      this.dismissCall()
+      dismissed = true
+    }
+    if (this.cameraStream || (this.cameraPanelTarget && !this.cameraPanelTarget.hidden)) {
+      this.dismissCamera()
+      dismissed = true
+    }
+    const soundWasOpen = Boolean(this.soundMenuTarget?.open)
+    const houseWasOpen = Boolean(this.houseMenuTarget?.open)
+    const menus = [this.soundMenuTarget, this.houseMenuTarget]
+    menus.forEach((menu) => {
+      if (menu?.open) {
+        menu.open = false
+        dismissed = true
+      }
+    })
+    if (dismissed && houseWasOpen && this.houseMenuSummaryTarget?.focus) this.houseMenuSummaryTarget.focus()
+    else if (dismissed && soundWasOpen && this.soundMenuSummaryTarget?.focus) this.soundMenuSummaryTarget.focus()
+    return dismissed
+  }
+
+  dismissMenus() {
+    return this.dismissTransientMenus()
+  }
+
+  dismissCamera() {
+    const wasActive = Boolean(this.cameraStream || (this.cameraPanelTarget && !this.cameraPanelTarget.hidden))
+    this.stopCamera()
+    if (wasActive && this.cameraTarget?.focus) this.cameraTarget.focus()
+    return wasActive
   }
 
   stopCall() {
