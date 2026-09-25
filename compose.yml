@@ -27,8 +27,11 @@ x-host-env: &host-env
   LM_STUDIO_URL: http://127.0.0.1:8000
   STT_ENABLED: ${STT_ENABLED:-1}
   STT_URL: http://127.0.0.1:8091
-  TTS_PT_URL: http://127.0.0.1:8123/synthesize
-  TTS_EN_URL: http://127.0.0.1:8124/synthesize
+  TTS_PT_F_URL: http://127.0.0.1:8123/synthesize
+  TTS_EN_F_URL: http://127.0.0.1:8124/synthesize
+  TTS_PT_M_URL: http://127.0.0.1:8125/synthesize
+  TTS_EN_M_URL: http://127.0.0.1:8126/synthesize
+  BENTO_FEMALE_EMAILS: ${BENTO_FEMALE_EMAILS:-}
 
 x-rails: &rails
   build:
