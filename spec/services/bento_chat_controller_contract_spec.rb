@@ -107,6 +107,8 @@ RSpec.describe "Bento chat image upload contract" do
     expect(source).to include("await this.audioCtx.resume()")
     expect(source).to include("playTestTone()")
     expect(source).to include("playHtmlAudioFallback()")
+    expect(source).to include("const nativePlayed = await this.playNativeTestTone()")
+    expect(source).to include("if (!played)")
     expect(source).to include("toneWavDataUrl()")
     expect(source).to include("data:audio/wav;base64,")
     expect(source).to include("this.setAudioState(\"TTS local indisponível\")")

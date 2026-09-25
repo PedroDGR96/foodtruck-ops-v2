@@ -101,29 +101,36 @@ test("Hear response unlocks persisted sound before attempting playback", async (
   assert.equal(spoke, "resposta salva");
 });
 
-test("direct Test sound click unlocks a suspended context and starts an audible tone", async () => {
-  const audio = audioContext("suspended");
+test("direct Test sound click uses native HTMLAudio even when Web Audio is running", async () => {
+  const audio = audioContext("running");
+  let native = null;
+  context.window.btoa = (value) => Buffer.from(value, "binary").toString("base64");
   context.window.AudioContext = class { constructor() { return audio; } };
+  context.window.Audio = class {
+    constructor(src) { this.src = src; native = this; }
+    play() { return Promise.resolve(); }
+    pause() {}
+  };
   const h = harness({ soundEnabled: true, audioCtx: null });
   assert.equal(await h.testSound(), true);
-  assert.equal(audio.state, "running");
-  assert.equal(audio.oscillator.started, true);
+  assert.ok(native.src.startsWith("data:audio/wav;base64,"));
+  assert.equal(audio.oscillator.started, false);
   assert.equal(h.soundTestTarget.disabled, false);
-  assert.match(h.audioState, /tone started/);
+  assert.match(h.audioState, /tone started \(native\)/);
 });
 
-test("Testar falls back to a local HTMLAudio tone when Web Audio destination is unavailable", async () => {
+test("Testar falls back to a local Web Audio tone when native playback rejects", async () => {
   let fallback = null;
   context.window.btoa = (value) => Buffer.from(value, "binary").toString("base64");
   context.window.Audio = class {
     constructor(src) { this.src = src; fallback = this; }
-    play() { return Promise.resolve(); }
+    play() { return Promise.reject(new Error("native blocked")); }
     pause() {}
   };
-  const h = harness({ soundEnabled: true, audioCtx: { state: "running", destination: null } });
+  const h = harness({ soundEnabled: true, audioCtx: audioContext("running") });
   assert.equal(await h.testSound(), true);
   assert.ok(fallback.src.startsWith("data:audio/wav;base64,"));
-  assert.match(h.audioState, /tone started \(fallback\)/);
+  assert.match(h.audioState, /tone started \(web audio\)/);
 });
 
 test("sound and response controls expose disabled, autoplay, and TTS error states", async () => {
