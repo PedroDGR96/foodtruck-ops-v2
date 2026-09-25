@@ -23,6 +23,8 @@ Rails.application.routes.draw do
   get "/v1/chat/files", to: "bento_chat#files"
   post "/v1/chat/files", to: "bento_chat#upload"
   get "/v1/chat/files/:id/download", to: "bento_chat#download"
+  get "/v1/chat/memory-mode", to: "bento_chat#memory_mode"
+  post "/v1/chat/memory-mode", to: "bento_chat#set_memory_mode"
 
   # Reveal health status on /up that returns 200 if the app boots with no exceptions, otherwise 500.
   # Can be used by load balancers and uptime monitors to verify that the app is live.

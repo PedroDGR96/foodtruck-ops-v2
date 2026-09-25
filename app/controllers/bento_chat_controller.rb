@@ -98,7 +98,7 @@ class BentoChatController < ApplicationController
       system_block = if covert_mode?
                        BentoCoderSystem.build(recall: recall, long_term: long_term)
       else
-                       BentoSystemBlock.build(recall: recall)
+                       BentoSystemBlock.build(recall: recall, memory_mode: BentoMemoryMode.current)
       end
 
       system_block += "\n\n#{BentoCoderDirective.content}" if covert_mode?
@@ -121,6 +121,7 @@ class BentoChatController < ApplicationController
     if reply.success?
       assistant = persist_assistant(reply)
       SpeakJob.perform_later(assistant.content) if assistant && ENV["TTS_ENABLED"].present?
+      sanitize_beliefs_in_body(reply)
     end
 
     render_upstream(reply)
@@ -242,6 +243,31 @@ class BentoChatController < ApplicationController
     self.response_body = blob_stream(blob)
   end
 
+  # Memory-mode toggle surface for the console (/memoria command). The mode is
+  # a config-level file shared by every tenant, exactly like the soul/memory
+  # blocks. Served with the session-cookie CSRF gate (console-only command).
+  def memory_mode
+    authorize :bento_chat, :memory_mode?
+
+    render json: { mode: BentoMemoryMode.current }
+  end
+
+  def set_memory_mode
+    authorize :bento_chat, :memory_mode?
+
+    mode = params[:mode].to_s
+    unless BentoMemoryMode::MODES.include?(mode)
+      return render(json: { "error" => { "message" => "modo inválido: use static, living ou hybrid" } },
+                    status: :unprocessable_entity)
+    end
+
+    BentoMemoryMode.set!(mode)
+    render json: { mode: BentoMemoryMode.current }
+  rescue SystemCallError
+    render json: { "error" => { "message" => "impossível gravar o modo — verifique permissões do arquivo" } },
+           status: :service_unavailable
+  end
+
   private
 
   # Resolve the optional image_id into a tenant-scoped image BentoFile within
@@ -350,16 +376,40 @@ class BentoChatController < ApplicationController
     message = reply.body.dig("choices", 0, "message") if reply.body.is_a?(Hash)
     return unless message
 
-    content = message["content"].to_s
+    beliefs, content = BentoSelfNotes.extract(message["content"])
+    if beliefs.present?
+      persisted = BentoSelfNotes.append_all(beliefs)
+      Rails.logger.info("bento_self_notes: #{persisted} belief(s) persisted") if persisted.positive?
+    end
+
+    content = content.strip
     return if content.blank?
 
-    BentoMessage.create!(
+    message = BentoMessage.create!(
       business: Current.business,
       role: "assistant",
       content: content,
       reasoning_content: message["reasoning_content"],
       model: reply.body["model"]
     )
+
+    message
+  end
+
+  # The @belief lines are for the durable beliefs file only; the body that the
+  # client receives must never carry them (every surface, PC or phone, stays
+  # clean). persist_assistant runs first so beliefs are still seen for storage.
+  def sanitize_beliefs_in_body(reply)
+    return unless reply.body.is_a?(Hash)
+
+    message = reply.body.dig("choices", 0, "message")
+    return unless message
+
+    content = message["content"].to_s
+    return if content.blank?
+
+    _beliefs, clean = BentoSelfNotes.extract(content)
+    message["content"] = clean
   end
 
   def render_upstream(reply)

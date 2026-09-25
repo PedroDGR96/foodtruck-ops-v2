@@ -34,4 +34,8 @@ class BentoChatPolicy < ApplicationPolicy
   def download?
     true
   end
+
+  def memory_mode?
+    true
+  end
 end

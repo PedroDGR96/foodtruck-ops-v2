@@ -298,4 +298,12 @@ RSpec.describe "Bento chat image upload contract" do
     expect(source).to include("if (this.eyesEnabled || this.eyesPending) return")
     expect(source).to include("this.stopEyes()")
   end
+
+  it "exposes the /memoria command wired to the memory-mode endpoints" do
+    expect(source).to include('case "/memoria":')
+    expect(source).to include("this.setMemoryMode(args[0])")
+    expect(source).to include('fetch("/v1/chat/memory-mode"')
+    expect(source).to include('method: isSet ? "POST" : "GET"')
+    expect(source).to include("this.requestTimeoutMs || 120000")
+  end
 end

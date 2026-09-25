@@ -38,3 +38,9 @@ coverage/
 /app/assets/builds/*
 !/app/assets/builds/.keep
 t12-mock-adapters
+
+# Bento runtime-written files: the live memory-mode toggle and the
+# per-business self-notes (volume-mounted, durable across redeploys;
+# never committed).
+/config/bento/memory-mode
+/config/bento/self-notes/
