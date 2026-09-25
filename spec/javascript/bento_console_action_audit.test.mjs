@@ -12,7 +12,7 @@ test("every visible console action is wired to a controller handler", () => {
     "panicStop", "stopCall", "dismissCall", "dismissCamera", "dismissMenus", "setHouseMode", "configureHouseListening", "toggleHouseListening",
     "pickImageToAttach", "toggleCall", "toggleCamera", "toggleAudio", "toggleSound",
     "toggleSoundMute", "setSoundVolume", "testSound", "clearVisibleHistory", "toggleStealthMode",
-    "toggleRecording"
+    "toggleRecording", "toggleEyes", "setEyesInterval"
   ];
   assert.deepEqual(actions.sort(), expected.sort());
   for (const action of actions) {
@@ -37,6 +37,7 @@ test("console audit covers media, sound, history, modes, and absent account/file
   assert.match(source, /runCommand\(text\)/);
   assert.match(source, /case "\/share"/);
   assert.match(source, /case "\/files"/);
+  assert.match(source, /case "\/olhar"/);
 });
 
 test("network and media controls expose explicit state transitions", () => {

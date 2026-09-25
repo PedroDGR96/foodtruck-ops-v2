@@ -252,4 +252,48 @@ RSpec.describe "Bento chat image upload contract" do
     expect(source).to include("this.finishImageUpload()")
     expect(source.scan("this.finishImageUpload()").length).to be >= 3
   end
+
+  it "exposes Bento-eyes vigília as explicit opt-in video-only local sampling" do
+    expect(view).to include('id="eyes-toggle"')
+    expect(view).to include('id="eyesInterval"')
+    expect(view).to include('data-action="click->bento-chat#toggleEyes"')
+    expect(view).to include('data-action="change->bento-chat#setEyesInterval"')
+    expect(view).to include('data-bento-chat-target="eyesIndicator"')
+    expect(view).to include('data-bento-chat-target="eyesMenuSummary"')
+    expect(source).to include('window.localStorage.getItem("bento-eyes-interval")')
+    expect(source).to include('window.localStorage.setItem("bento-eyes-interval", String(value))')
+    expect(source).to include("navigator.mediaDevices.getUserMedia({ video: true, audio: false })")
+    expect(source).to include("this.eyesVideo = document.createElement(\"video\")")
+    expect(source).to include("this.eyesVideo.muted = true")
+    expect(source).to include("this.eyesVideo.playsInline = true")
+    expect(source).to include("this.eyesEnabled = true")
+    expect(source).to include("this.eyesBaseline = null")
+    expect(source).to include("this.eyesSampleCount += 1")
+    expect(source).to include("this.eyesChangesCount += 1")
+    expect(source).to include("this.stopEyes()")
+    expect(source).to include("this.setEyesState()")
+  end
+
+  it "routes vigília frames only through the durable image_id adapter on /olhar" do
+    eyes = source[source.index("// --- eyes")...source.index("// --- file sharing tool")]
+    expect(source).to include('case "/olhar":')
+    expect(source).to include("this.captureEyesFrame()")
+    expect(source).to include("async captureEyesFrame()")
+    expect(source).to include("this.attachImage(this.eyesLatestFrameBlob)")
+    expect(source).to include("pendingImage")
+    expect(source).to include("this.eyesLatestFrameBlob = await this.eyesFrameBlob(canvas)")
+    expect(eyes).not_to include("MediaRecorder")
+  end
+
+  it "keeps vigília lifecycle subordinate to Call, House Listening, and the camera panel" do
+    toggle_call = source[/  toggleCall\(\) \{\n(.*?)\n  \}\n\n  dismissCall/m, 1]
+    expect(toggle_call).to include("this.stopEyes()")
+
+    house_start = source[/  async startHouseListening\(\) \{\n(.*?)\n  \}\n\n  scanHouseAudio/m, 1]
+    expect(house_start).to include("this.stopEyes()")
+
+    expect(source).to include("if (this.eyesEnabled || this.eyesPending) this.stopEyes()")
+    expect(source).to include("if (this.eyesEnabled || this.eyesPending) return")
+    expect(source).to include("this.stopEyes()")
+  end
 end

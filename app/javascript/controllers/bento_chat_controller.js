@@ -15,7 +15,7 @@ import { Controller } from "@hotwired/stimulus"
 // Assistant replies may carry an `@file:name` / `@fim` block; the client
 // downloads the produced file and clips the block out of display and speech.
 export default class extends Controller {
-  static targets = ["log", "form", "input", "attach", "mic", "mode", "camera", "cameraPanel", "cameraPreview", "cameraSnapshot", "cameraClose", "audioToggle", "callIndicator", "lookRequest", "lookCountdown", "autoLook", "autoLookInterval", "soundToggle", "soundMute", "soundVolume", "soundState", "soundTest", "soundMenu", "soundMenuSummary", "playResponse", "callButton", "callPanel", "callState", "callRecording", "callListening", "callSpeaking", "callMute", "callStop", "callHear", "callClose", "clearHistory", "stealthToggle", "houseMode", "houseWakeWord", "houseVadThreshold", "houseSilence", "houseStart", "houseState", "houseIndicator", "housePanic", "houseMenu", "houseMenuSummary", "houseMenuLabel", "closeMenus"]
+  static targets = ["log", "form", "input", "attach", "mic", "mode", "camera", "cameraPanel", "cameraPreview", "cameraSnapshot", "cameraClose", "audioToggle", "callIndicator", "lookRequest", "lookCountdown", "autoLook", "autoLookInterval", "soundToggle", "soundMute", "soundVolume", "soundState", "soundTest", "soundMenu", "soundMenuSummary", "playResponse", "callButton", "callPanel", "callState", "callRecording", "callListening", "callSpeaking", "callMute", "callStop", "callHear", "callClose", "clearHistory", "stealthToggle", "houseMode", "houseWakeWord", "houseVadThreshold", "houseSilence", "houseStart", "houseState", "houseIndicator", "housePanic", "houseMenu", "houseMenuSummary", "houseMenuLabel", "closeMenus", "eyesToggle", "eyesIndicator", "eyesInterval", "eyesMenu", "eyesMenuSummary", "eyesState"]
 
   connect() {
     this.host = this.formTarget.dataset.host || "user@bento"
@@ -74,6 +74,27 @@ export default class extends Controller {
     this.houseSilenceStartedAt = null
     this.houseProcessing = false
     this.houseTurnBusy = false
+    // Bento-eyes Phase 1: opt-in local vigília. getUserMedia(video-only), canvas
+    // sampling at a bounded interval, snapshot frames ONLY — never MediaRecorder,
+    // never uploaded unless the user explicitly asks (via /olhar → durable
+    // /v1/chat/files → image_id). All processing (scene-change diff) is local.
+    // Sampling is per-session: any normal chat submission, Call, House Listening,
+    // the camera panel, panic, pagehide/hidden, or unmount tears it down.
+    this.eyesEnabled = false
+    this.eyesPending = false
+    this.eyesGeneration = 0
+    this.eyesStream = null
+    this.eyesVideo = null
+    this.eyesTimer = null
+    this.eyesInterval = this.loadEyesInterval()
+    this.eyesThreshold = 0.06
+    this.eyesBaseline = null
+    this.eyesFrameCanvas = null
+    this.eyesLatestFrameBlob = null
+    this.eyesImageId = null
+    this.eyesLastSampledAt = null
+    this.eyesSampleCount = 0
+    this.eyesChangesCount = 0
     this.pagehideHandler = () => this.panicStop()
     window.addEventListener("pagehide", this.pagehideHandler)
     this.callKeydownHandler = (event) => {
@@ -108,10 +129,12 @@ export default class extends Controller {
     if (this.houseWakeWordTarget) this.houseWakeWordTarget.value = this.houseWakeWord
     if (this.houseVadThresholdTarget) this.houseVadThresholdTarget.value = String(this.houseVadThreshold)
     if (this.houseSilenceMsTarget) this.houseSilenceMsTarget.value = String(this.houseSilenceMs)
+    if (this.eyesIntervalTarget) this.eyesIntervalTarget.value = String(this.eyesInterval)
     this.setAudioEnabledState()
     this.setSoundState()
     this.setCallState(false)
     this.setHouseState()
+    this.setEyesState()
     this.setAudioState(this.soundEnabled ? "som pronto após interação" : "som off")
     this.setStealthState()
     this.scrollBottom()
@@ -157,7 +180,10 @@ export default class extends Controller {
 
   toggleCall() {
     if (this.callActive) this.stopCall()
-    else this.setCallState(true)
+    else {
+      this.stopEyes()
+      this.setCallState(true)
+    }
   }
 
   dismissCall() {
@@ -191,7 +217,8 @@ export default class extends Controller {
     }
     const soundWasOpen = Boolean(this.soundMenuTarget?.open)
     const houseWasOpen = Boolean(this.houseMenuTarget?.open)
-    const menus = [this.soundMenuTarget, this.houseMenuTarget]
+    const eyesWasOpen = Boolean(this.eyesMenuTarget?.open)
+    const menus = [this.soundMenuTarget, this.houseMenuTarget, this.eyesMenuTarget]
     menus.forEach((menu) => {
       if (menu?.open) {
         menu.open = false
@@ -200,6 +227,7 @@ export default class extends Controller {
     })
     if (dismissed && houseWasOpen && this.houseMenuSummaryTarget?.focus) this.houseMenuSummaryTarget.focus()
     else if (dismissed && soundWasOpen && this.soundMenuSummaryTarget?.focus) this.soundMenuSummaryTarget.focus()
+    else if (dismissed && eyesWasOpen && this.eyesMenuSummaryTarget?.focus) this.eyesMenuSummaryTarget.focus()
     return dismissed
   }
 
@@ -238,6 +266,7 @@ export default class extends Controller {
     this.stopCall()
     this.stopCamera()
     this.clearAutoLook()
+    this.stopEyes()
     this.callMuted = false
     this.setCallState(false)
     this.setCallPhase("ready")
@@ -336,6 +365,7 @@ export default class extends Controller {
     if (this.houseListeningActive || this.houseListeningPending) return false
     if (!this.callActive || this.callMuted) return false
     if (this.recorder || this.recordingPending) return false
+    if (this.eyesEnabled || this.eyesPending) this.stopEyes()
     if (this.houseListeningMode === "off" || !this.configureHouseListening()) return false
     if (!this.stt || !navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
       this.setHouseState()
@@ -988,6 +1018,7 @@ export default class extends Controller {
   }
 
   postMessage(text) {
+    this.stopEyes()
     this.inputTarget.disabled = true
     this.attempts = 0
     if (!this.covert) {
@@ -1053,6 +1084,9 @@ export default class extends Controller {
       case "/som":
         this.verifyAudio()
         break
+      case "/olhar":
+        this.captureEyesFrame()
+        break
       default:
         this.consoleLine(`comando desconhecido: ${command}`, "err")
     }
@@ -1067,6 +1101,7 @@ export default class extends Controller {
       this.stopCamera()
       return
     }
+    if (this.eyesEnabled || this.eyesPending) this.stopEyes()
     if (!navigator.mediaDevices?.getUserMedia) {
       if (!this.covert) this.consoleLine("[camera] câmera não suportada neste navegador", "err")
       return
@@ -1340,6 +1375,253 @@ export default class extends Controller {
       }
       reader.readAsDataURL(file)
     })
+  }
+
+  // --- eyes (👀) ---------------------------------------------------------
+  // Bento-eyes Phase 1: opt-in "vigília" that quietly samples the camera
+  // locally. getUserMedia is video-ONLY. Frames are never recorded (no
+  // reducer/encoder is ever constructed) and never leave the device unless
+  // the user explicitly asks: /olhar sends the latest sampled frame through
+  // the existing durable /v1/chat/files → image_id flow (attachImage →
+  // pendingImage). A lightweight scene-change diff runs purely in the tab.
+  // The camera stream is exclusive: eyes yield to Call, House Listening, and
+  // the camera panel, and a normal chat submission (postMessage) ends the
+  // vigília through stopEyes (stream/timer/frame cleanup).
+
+  loadEyesInterval() {
+    try {
+      const value = Number(window.localStorage.getItem("bento-eyes-interval"))
+      return Number.isInteger(value) && value >= 3 && value <= 30 ? value : 5
+    } catch (_) {
+      return 5
+    }
+  }
+
+  setEyesInterval() {
+    const value = Number(this.eyesIntervalTarget?.value)
+    if (!Number.isInteger(value) || value < 3 || value > 30) {
+      if (this.eyesIntervalTarget) this.eyesIntervalTarget.value = String(this.eyesInterval)
+      if (!this.covert) this.consoleLine("[olhar] intervalo deve estar entre 3 e 30s", "err")
+      return false
+    }
+    this.eyesInterval = value
+    try {
+      window.localStorage.setItem("bento-eyes-interval", String(value))
+    } catch (_) {}
+    if (this.eyesEnabled) this.scheduleEyesSample()
+    this.setEyesState()
+    return true
+  }
+
+  toggleEyes() {
+    if (this.eyesEnabled || this.eyesPending) this.stopEyes()
+    else this.startEyes()
+  }
+
+  async startEyes() {
+    if (this.eyesEnabled || this.eyesPending) return false
+    if (this.callActive) {
+      if (!this.covert) this.consoleLine("[olhar] encerre a chamada antes da vigília", "err")
+      return false
+    }
+    if (this.houseListeningActive) {
+      if (!this.covert) this.consoleLine("[olhar] desligue a escuta local antes da vigília", "err")
+      return false
+    }
+    if (this.cameraStream || this.cameraPending || this.recorder || this.recordingPending) {
+      if (!this.covert) this.consoleLine("[olhar] desligue a câmera/gravação antes da vigília", "err")
+      return false
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      if (!this.covert) this.consoleLine("[olhar] câmera não suportada neste navegador", "err")
+      return false
+    }
+
+    const generation = ++this.eyesGeneration
+    this.eyesPending = true
+    this.setActionState(this.eyesToggleTarget, "loading")
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false })
+      if (generation !== this.eyesGeneration) {
+        stream.getTracks().forEach((track) => track.stop())
+        return false
+      }
+      this.eyesStream = stream
+      this.eyesVideo = document.createElement("video")
+      this.eyesVideo.muted = true
+      this.eyesVideo.playsInline = true
+      this.eyesVideo.srcObject = stream
+      await this.eyesVideo.play().catch(() => {})
+      if (generation !== this.eyesGeneration) return false
+      this.eyesEnabled = true
+      this.eyesBaseline = null
+      this.eyesFrameCanvas = null
+      this.eyesLatestFrameBlob = null
+      this.eyesImageId = null
+      this.eyesLastSampledAt = null
+      this.eyesSampleCount = 0
+      this.eyesChangesCount = 0
+      if (!this.covert) this.consoleLine(`[olhar] consentimento concedido — amostragem local a cada ${this.eyesInterval}s; nada é gravado nem enviado até você pedir (/olhar)`)
+      this.scheduleEyesSample()
+      this.setEyesState()
+      return true
+    } catch (_) {
+      if (generation === this.eyesGeneration) {
+        this.stopEyes()
+        if (!this.covert) this.consoleLine("[olhar] permissão de câmera negada ou indisponível", "err")
+      }
+      return false
+    } finally {
+      if (generation === this.eyesGeneration) this.eyesPending = false
+      this.setActionState(this.eyesToggleTarget, this.eyesEnabled ? "active" : "idle")
+    }
+  }
+
+  scheduleEyesSample() {
+    if (this.eyesTimer) clearInterval(this.eyesTimer)
+    this.eyesTimer = null
+    if (!this.eyesEnabled) return
+    const seconds = Math.max(3, Math.min(30, Number.isInteger(this.eyesInterval) ? this.eyesInterval : 5))
+    this.eyesTimer = setInterval(() => this.runEyesSample(), seconds * 1000)
+    this.runEyesSample()
+  }
+
+  async runEyesSample() {
+    if (!this.eyesEnabled || !this.eyesVideo) return
+    if (document.hidden || this.eyesVideo.readyState < 2 || !this.eyesVideo.videoWidth) {
+      this.setEyesState()
+      return
+    }
+    const canvas = this.eyesFrameCanvas || document.createElement("canvas")
+    canvas.width = this.eyesVideo.videoWidth
+    canvas.height = this.eyesVideo.videoHeight
+    const context = canvas.getContext("2d", { willReadFrequently: true })
+    context.drawImage(this.eyesVideo, 0, 0)
+    this.eyesSampleCount += 1
+    this.eyesLastSampledAt = new Date().toTimeString().slice(0, 8)
+    const luminance = this.eyesLuminance(context, canvas.width, canvas.height)
+    if (this.eyesBaseline === null) {
+      this.eyesBaseline = luminance
+      this.eyesFrameCanvas = canvas
+      this.eyesLatestFrameBlob = await this.eyesFrameBlob(canvas)
+      this.setEyesState()
+      return
+    }
+    const diff = this.eyesDiff(this.eyesBaseline, luminance)
+    if (diff >= this.eyesThreshold) {
+      this.eyesChangesCount += 1
+      this.eyesBaseline = luminance
+      this.eyesFrameCanvas = canvas
+      this.eyesLatestFrameBlob = await this.eyesFrameBlob(canvas)
+      if (!this.covert) this.consoleLine(`[olhar] mudança de cena detectada (dif ${diff.toFixed(3)}) — frame local ${this.eyesSampleCount}`)
+    } else {
+      this.eyesBaseline = this.eyesBlend(this.eyesBaseline, luminance, 0.08)
+    }
+    this.setEyesState()
+  }
+
+  eyesLuminance(context, width, height) {
+    const STEP = Math.max(8, Math.floor(Math.min(width, height) / 32))
+    const data = context.getImageData(0, 0, width, height).data
+    const cols = Math.ceil(width / STEP)
+    const rows = Math.ceil(height / STEP)
+    const out = new Float32Array(cols * rows)
+    for (let row = 0; row < rows; row++) {
+      for (let col = 0; col < cols; col++) {
+        const i = (row * STEP * width + col * STEP) * 4
+        out[row * cols + col] = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]
+      }
+    }
+    return out
+  }
+
+  eyesDiff(a, b) {
+    if (!a || !b || a.length !== b.length) return 1
+    let sum = 0
+    for (let i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i])
+    return sum / a.length / 255
+  }
+
+  eyesBlend(base, next, alpha) {
+    const out = new Float32Array(base.length)
+    for (let i = 0; i < base.length; i++) out[i] = base[i] * (1 - alpha) + next[i] * alpha
+    return out
+  }
+
+  eyesFrameBlob(canvas) {
+    return new Promise((resolve) => {
+      canvas.toBlob((blob) => {
+        if (!blob) {
+          resolve(null)
+          return
+        }
+        resolve(new File([blob], `olhar-${Date.now()}.jpg`, { type: "image/jpeg" }))
+      }, "image/jpeg", 0.7)
+    })
+  }
+
+  stopEyes() {
+    this.eyesGeneration += 1
+    this.eyesEnabled = false
+    this.eyesPending = false
+    if (this.eyesTimer) clearInterval(this.eyesTimer)
+    this.eyesTimer = null
+    this.eyesBaseline = null
+    this.eyesFrameCanvas = null
+    this.eyesLatestFrameBlob = null
+    this.eyesImageId = null
+    this.eyesLastSampledAt = null
+    this.eyesSampleCount = 0
+    this.eyesChangesCount = 0
+    if (this.eyesVideo) {
+      try { this.eyesVideo.pause() } catch (_) {}
+      try { this.eyesVideo.srcObject = null } catch (_) {}
+      this.eyesVideo = null
+    }
+    if (this.eyesStream) {
+      try {
+        this.eyesStream.getTracks().forEach((track) => {
+          try { track.stop() } catch (_) {}
+        })
+      } catch (_) {}
+      this.eyesStream = null
+    }
+    this.setEyesState()
+  }
+
+  setEyesState() {
+    const active = this.eyesEnabled
+    if (this.eyesToggleTarget) {
+      this.eyesToggleTarget.classList.toggle("active", active)
+      this.eyesToggleTarget.setAttribute("aria-pressed", active ? "true" : "false")
+      this.eyesToggleTarget.setAttribute("aria-label", active ? "desativar vigilância local" : "ativar vigilância local")
+      this.eyesToggleTarget.title = active ? "desativar vigilância local" : "ativar vigilância local"
+    }
+    if (this.eyesStateTarget) {
+      this.eyesStateTarget.textContent = active ? `vigília a cada ${this.eyesInterval}s` : "off"
+    }
+    if (this.eyesIndicatorTarget) {
+      if (!active) {
+        this.eyesIndicatorTarget.hidden = true
+        this.eyesIndicatorTarget.textContent = ""
+      } else {
+        const last = this.eyesLastSampledAt ? `última ${this.eyesLastSampledAt}` : "aguardando 1º frame"
+        const changes = this.eyesChangesCount ? ` · ${this.eyesChangesCount} mudanças` : ""
+        this.eyesIndicatorTarget.hidden = false
+        this.eyesIndicatorTarget.textContent = `👀 amostrando a cada ${this.eyesInterval}s · ${last}${changes}`
+      }
+    }
+  }
+
+  async captureEyesFrame() {
+    if (!this.eyesEnabled || !this.eyesLatestFrameBlob) {
+      if (!this.covert) this.consoleLine("[olhar] a vigília ainda não capturou um frame — ative a vigilância antes", "err")
+      return null
+    }
+    this.eyesImageId = null
+    this.attachImage(this.eyesLatestFrameBlob)
+    if (!this.covert) this.consoleLine("[olhar] enviando o último frame pelo fluxo durável (image_id)")
+    return this.eyesLatestFrameBlob
   }
 
   // --- file sharing tool -------------------------------------------------
