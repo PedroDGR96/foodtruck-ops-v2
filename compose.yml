@@ -27,6 +27,8 @@ x-host-env: &host-env
   LM_STUDIO_URL: http://127.0.0.1:8000
   STT_ENABLED: ${STT_ENABLED:-1}
   STT_URL: http://127.0.0.1:8091
+  TTS_PT_URL: http://127.0.0.1:8123/synthesize
+  TTS_EN_URL: http://127.0.0.1:8124/synthesize
 
 x-rails: &rails
   build:
