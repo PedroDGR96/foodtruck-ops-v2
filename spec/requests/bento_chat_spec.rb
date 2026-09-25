@@ -360,15 +360,15 @@ RSpec.describe "BentoChat", type: :request do
       expect(Current).to have_received(:chat_mode=).with("smart").twice
     end
 
-    it "routes Fast text through .85 then .245 without calling 27B" do
+    it "routes Fast text through .245 then .85 without calling 27B" do
       primary = LmStudio::MockClient.new(status: 200)
       first = LmStudio::MockClient.new(status: 429, reply: { "error" => { "message" => "busy" } })
       second = LmStudio::MockClient.new(reply: { "choices" => [ { "message" => { "content" => "fast reply" } } ] })
       client = LmStudio::FallbackClient.new(
         primary: primary,
         spares: [
-          { model: "qwen3.8-9b-heretic-uncensored-nvfp4", client: first, vision: true },
-          { model: "qwen3.8-9b-distill-uncensored-heretic", client: second, vision: true }
+          { model: "qwen3.8-9b-distill-uncensored-heretic", client: first, vision: true },
+          { model: "qwen3.8-9b-heretic-uncensored-nvfp4", client: second, vision: true }
         ]
       )
       LmStudio::Registry.register(:lm_studio, client)
@@ -382,8 +382,8 @@ RSpec.describe "BentoChat", type: :request do
       expect(response).to have_http_status(:accepted)
       run_prompt_job!
       expect(primary.last_payload).to be_nil
-      expect(first.last_payload["model"]).to eq("qwen3.8-9b-heretic-uncensored-nvfp4")
-      expect(second.last_payload["model"]).to eq("qwen3.8-9b-distill-uncensored-heretic")
+      expect(first.last_payload["model"]).to eq("qwen3.8-9b-distill-uncensored-heretic")
+      expect(second.last_payload["model"]).to eq("qwen3.8-9b-heretic-uncensored-nvfp4")
     end
 
     it "routes Smart text through 27B before the approved chain" do
