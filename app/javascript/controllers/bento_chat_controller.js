@@ -535,19 +535,25 @@ export default class extends Controller {
     this.setHouseState()
   }
 
-  unlock() {
-    if (!this.soundEnabled) return
+  async unlock() {
+    if (!this.soundEnabled) return false
     const Ctx = window.AudioContext || window.webkitAudioContext
     if (!Ctx) {
       this.setAudioState("som indisponível")
-      return
+      return false
     }
     try {
       if (!this.audioCtx) this.audioCtx = new Ctx()
-      if (this.audioCtx.state === "suspended") this.audioCtx.resume()
+      if (this.audioCtx.state === "suspended") await this.audioCtx.resume()
+      if (this.audioCtx.state === "suspended") {
+        this.setAudioState("áudio bloqueado — toque novamente")
+        return false
+      }
       this.setAudioState("som pronto")
+      return true
     } catch (_) {
-      this.setAudioState("som bloqueado")
+      this.setAudioState("áudio bloqueado — toque novamente")
+      return false
     }
   }
 
@@ -569,7 +575,7 @@ export default class extends Controller {
     if (target.dataset) target.dataset.state = state
   }
 
-  playLastResponse() {
+  async playLastResponse() {
     if (!this.lastResponseText) {
       this.setAudioState("sem resposta para tocar")
       if (!this.covert) this.consoleLine("[audio] ainda não há resposta para tocar", "err")
@@ -580,8 +586,7 @@ export default class extends Controller {
       return
     }
     this.setSoundPlaybackState(this.playResponseTarget, true)
-    this.unlock()
-    if (!this.audioCtx) {
+    if (!await this.unlock()) {
       this.setAudioState("áudio bloqueado — toque novamente")
       this.setSoundPlaybackState(this.playResponseTarget, false)
       return
@@ -773,15 +778,59 @@ export default class extends Controller {
     }
   }
 
-  testSound() {
+  async testSound() {
     if (!this.soundEnabled) {
       this.setAudioState("som off — ative o som")
       if (!this.covert) this.consoleLine("[audio] ative a saída de som primeiro", "err")
-      return
+      return false
     }
-    this.unlock()
     this.setSoundPlaybackState(this.soundTestTarget, true)
-    this.speak("Este é um teste de som do Bento.", { prompt: "/som", control: "soundTest" })
+    if (!await this.unlock()) {
+      this.setSoundPlaybackState(this.soundTestTarget, false)
+      return false
+    }
+    const played = this.playTestTone()
+    this.setSoundPlaybackState(this.soundTestTarget, false)
+    return played
+  }
+
+  playTestTone() {
+    if (!this.audioCtx) return false
+    const now = Number.isFinite(this.audioCtx.currentTime) ? this.audioCtx.currentTime : 0
+    try {
+      const oscillator = this.audioCtx.createOscillator()
+      const gain = this.audioCtx.createGain()
+      oscillator.type = "sine"
+      oscillator.frequency.value = 660
+      gain.gain.setValueAtTime(0.0001, now)
+      gain.gain.exponentialRampToValueAtTime(Math.max(this.soundVolume, 0.0001), now + 0.02)
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24)
+      oscillator.connect(gain)
+      gain.connect(this.audioCtx.destination)
+      this.testToneOscillator = oscillator
+      this.testToneGain = gain
+      oscillator.onended = () => {
+        if (this.testToneOscillator === oscillator) this.testToneOscillator = null
+        if (this.testToneGain === gain) this.testToneGain = null
+        this.setAudioState("som pronto")
+      }
+      oscillator.start(now)
+      oscillator.stop(now + 0.25)
+      this.setAudioState("teste de som")
+      return true
+    } catch (_) {
+      this.stopTestTone()
+      this.setAudioState("falha no teste de som")
+      return false
+    }
+  }
+
+  stopTestTone() {
+    if (this.testToneOscillator) {
+      try { this.testToneOscillator.stop() } catch (_) {}
+      this.testToneOscillator = null
+    }
+    this.testToneGain = null
   }
 
   stopAudioSource() {
@@ -789,6 +838,7 @@ export default class extends Controller {
       try { this.bufferSource.stop() } catch (_) {}
       this.bufferSource = null
     }
+    this.stopTestTone()
   }
 
   stopSpeaking() {
