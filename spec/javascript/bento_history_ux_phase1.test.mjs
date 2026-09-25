@@ -11,6 +11,7 @@ const context = vm.createContext({
   Controller: class {},
   console,
   clearTimeout,
+  setTimeout,
   document: { querySelector: () => ({ content: "" }), visibilityState: "visible" },
   fetch: async () => ({ ok: true, json: async () => [] }),
   window: {

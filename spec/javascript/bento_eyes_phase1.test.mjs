@@ -32,6 +32,7 @@ const videoStub = {
 
 const context = vm.createContext({
   Controller: class {},
+  AbortController,
   Blob: class { constructor(parts, type) { this.parts = parts; this.type = type; } },
   File: class { constructor(parts, name, options) { this.parts = parts; this.name = name; this.type = options.type; } },
   clearInterval,
@@ -54,6 +55,7 @@ const context = vm.createContext({
   clearTimeout: () => {},
   fetch: async () => ({ ok: true, json: async () => ({}) }),
   window: {
+    AbortController,
     localStorage: {
       getItem(key) { return this.values[key] ?? null; },
       setItem(key, value) { this.values[key] = value; },
