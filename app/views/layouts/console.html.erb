@@ -22,6 +22,10 @@
     <div class="camera-panel" id="camera-panel" data-bento-chat-target="cameraPanel" hidden>
       <video data-bento-chat-target="cameraPreview" autoplay playsinline muted aria-label="preview da câmera"></video>
       <button type="button" data-bento-chat-target="cameraSnapshot" data-action="click->bento-chat#captureSnapshot">Capturar snapshot</button>
+      <button type="button" data-bento-chat-target="lookRequest" data-action="click->bento-chat#requestLook">Ask Bento to look</button>
+      <span class="look-countdown" data-bento-chat-target="lookCountdown" hidden></span>
+      <label class="auto-look-control"><input type="checkbox" data-bento-chat-target="autoLook" data-action="change->bento-chat#toggleAutoLook"> Auto-look</label>
+      <label class="auto-look-control">every <input type="number" min="30" step="30" value="60" data-bento-chat-target="autoLookInterval" aria-label="auto-look interval seconds">s</label>
     </div>
 
     <form id="line" data-bento-chat-target="form" data-bento-chat-host="<%= @hostname %>" data-bento-chat-speech="<%= @speech_enabled %>" data-bento-chat-stt="<%= @stt_enabled %>" data-bento-chat-covert="<%= @covert %>" data-action="submit->bento-chat#send" autocomplete="off">
