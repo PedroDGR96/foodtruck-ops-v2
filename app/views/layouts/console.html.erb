@@ -139,6 +139,12 @@
                    data-bento-chat-target="eyesInterval" aria-label="intervalo de vigília em segundos"
                    data-action="change->bento-chat#setEyesInterval"><span>s</span>
             <p>Amostragem local de frames da câmera, somente para detecção de mudança de cena. Nada é gravado nem enviado até você pedir (/olhar).</p>
+            <label class="consent" for="eyesReport">
+              <input type="checkbox" id="eyesReport" data-bento-chat-target="eyesReport"
+                     data-action="change->bento-chat#toggleEyesReport">
+              enviar mudanças de cena ao Bento automaticamente
+            </label>
+            <p class="consent-note">Se ligado, cada mudança de cena envia o frame ao Bento (mín. 30s, limite de 25 por sessão). Desligado por padrão.</p>
             <button type="button" data-bento-chat-target="closeMenus" data-action="click->bento-chat#dismissMenus">Fechar opções</button>
           </div>
         </details>

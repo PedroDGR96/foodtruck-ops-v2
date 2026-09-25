@@ -15,7 +15,7 @@ import { Controller } from "@hotwired/stimulus"
 // Assistant replies may carry an `@file:name` / `@fim` block; the client
 // downloads the produced file and clips the block out of display and speech.
 export default class extends Controller {
-  static targets = ["log", "form", "input", "attach", "mic", "mode", "camera", "cameraPanel", "cameraPreview", "cameraSnapshot", "cameraClose", "audioToggle", "callIndicator", "lookRequest", "lookCountdown", "autoLook", "autoLookInterval", "soundToggle", "soundMute", "soundVolume", "soundState", "soundTest", "soundMenu", "soundMenuSummary", "playResponse", "callButton", "callPanel", "callState", "callRecording", "callListening", "callSpeaking", "callMute", "callStop", "callHear", "callClose", "clearHistory", "stealthToggle", "houseMode", "houseWakeWord", "houseVadThreshold", "houseSilence", "houseStart", "houseState", "houseIndicator", "housePanic", "houseMenu", "houseMenuSummary", "houseMenuLabel", "closeMenus", "eyesToggle", "eyesIndicator", "eyesInterval", "eyesMenu", "eyesMenuSummary", "eyesState"]
+  static targets = ["log", "form", "input", "attach", "mic", "mode", "camera", "cameraPanel", "cameraPreview", "cameraSnapshot", "cameraClose", "audioToggle", "callIndicator", "lookRequest", "lookCountdown", "autoLook", "autoLookInterval", "soundToggle", "soundMute", "soundVolume", "soundState", "soundTest", "soundMenu", "soundMenuSummary", "playResponse", "callButton", "callPanel", "callState", "callRecording", "callListening", "callSpeaking", "callMute", "callStop", "callHear", "callClose", "clearHistory", "stealthToggle", "houseMode", "houseWakeWord", "houseVadThreshold", "houseSilence", "houseStart", "houseState", "houseIndicator", "housePanic", "houseMenu", "houseMenuSummary", "houseMenuLabel", "closeMenus", "eyesToggle", "eyesIndicator", "eyesInterval", "eyesMenu", "eyesMenuSummary", "eyesState", "eyesReport"]
 
   connect() {
     this.host = this.formTarget.dataset.host || "user@bento"
@@ -99,6 +99,11 @@ export default class extends Controller {
     this.eyesLastSampledAt = null
     this.eyesSampleCount = 0
     this.eyesChangesCount = 0
+    this.eyesReportEnabled = this.loadEyesReport()
+    this.eyesReportInFlight = false
+    this.eyesReportLastAt = null
+    this.eyesReportCount = 0
+    this.eyesReportLimitNotified = false
     this.pagehideHandler = () => this.panicStop()
     window.addEventListener("pagehide", this.pagehideHandler)
     this.callKeydownHandler = (event) => {
@@ -1577,7 +1582,16 @@ export default class extends Controller {
       this.eyesLastSampledAt = null
       this.eyesSampleCount = 0
       this.eyesChangesCount = 0
-      if (!this.covert) this.consoleLine(`[olhar] consentimento concedido — amostragem local a cada ${this.eyesInterval}s; nada é gravado nem enviado até você pedir (/olhar)`)
+      this.eyesReportInFlight = false
+      this.eyesReportLastAt = null
+      this.eyesReportCount = 0
+      this.eyesReportLimitNotified = false
+      if (this.eyesReportEnabled) this.setEyesReportState()
+      if (!this.covert) {
+        this.consoleLine(this.eyesReportEnabled
+          ? `[olhar] consentimento concedido — amostragem local a cada ${this.eyesInterval}s; ENVIO AUTOMÁTICO LIGADO (mín. 30s, limite ${this.eyesReportCap})`
+          : `[olhar] consentimento concedido — amostragem local a cada ${this.eyesInterval}s; nada é gravado nem enviado até você pedir (/olhar)`)
+      }
       this.scheduleEyesSample()
       this.setEyesState()
       return true
@@ -1630,6 +1644,7 @@ export default class extends Controller {
       this.eyesFrameCanvas = canvas
       this.eyesLatestFrameBlob = await this.eyesFrameBlob(canvas)
       if (!this.covert) this.consoleLine(`[olhar] mudança de cena detectada (dif ${diff.toFixed(3)}) — frame local ${this.eyesSampleCount}`)
+      if (this.eyesReportEnabled) this.reportEyesChange()
     } else {
       this.eyesBaseline = this.eyesBlend(this.eyesBaseline, luminance, 0.08)
     }
@@ -1689,6 +1704,9 @@ export default class extends Controller {
     this.eyesLastSampledAt = null
     this.eyesSampleCount = 0
     this.eyesChangesCount = 0
+    this.eyesReportInFlight = false
+    this.eyesReportLastAt = null
+    this.eyesReportCount = 0
     if (this.eyesVideo) {
       try { this.eyesVideo.pause() } catch (_) {}
       try { this.eyesVideo.srcObject = null } catch (_) {}
@@ -1723,10 +1741,12 @@ export default class extends Controller {
       } else {
         const last = this.eyesLastSampledAt ? `última ${this.eyesLastSampledAt}` : "aguardando 1º frame"
         const changes = this.eyesChangesCount ? ` · ${this.eyesChangesCount} mudanças` : ""
+        const auto = this.eyesReportEnabled ? ` · automático: ${this.eyesReportCount}/${this.eyesReportCap}` : ""
         this.eyesIndicatorTarget.hidden = false
-        this.eyesIndicatorTarget.textContent = `👀 amostrando a cada ${this.eyesInterval}s · ${last}${changes}`
+        this.eyesIndicatorTarget.textContent = `👀 amostrando a cada ${this.eyesInterval}s · ${last}${changes}${auto}`
       }
     }
+    this.setEyesReportState()
   }
 
   async captureEyesFrame() {
@@ -1738,6 +1758,130 @@ export default class extends Controller {
     this.attachImage(this.eyesLatestFrameBlob)
     if (!this.covert) this.consoleLine("[olhar] enviando o último frame pelo fluxo durável (image_id)")
     return this.eyesLatestFrameBlob
+  }
+
+  // --- eyes: automatic scene-change forwarding (opt-in) -------------------
+  // Strictly separate consent from the /olhar manual flow. When enabled, a
+  // detected change uploads the freshest frame through the SAME durable
+  // /v1/chat/files -> image_id path and delivers it to Bento with a short
+  // observation message. Default OFF; throttled to one report every 30s with
+  // a 25-per-session cap so the local model is never flooded. Auto reports
+  // deliberately do NOT stop the vigil (a manual postMessage still does).
+  eyesReportFloorMs = 30000
+  eyesReportCap = 25
+
+  loadEyesReport() {
+    try {
+      return window.localStorage.getItem("bento-eyes-report") === "1"
+    } catch (_) {
+      return false
+    }
+  }
+
+  toggleEyesReport() {
+    this.eyesReportEnabled = !this.eyesReportEnabled
+    this.setEyesReportState()
+    try {
+      window.localStorage.setItem("bento-eyes-report", this.eyesReportEnabled ? "1" : "0")
+    } catch (_) {}
+    if (!this.covert) {
+      this.consoleLine(this.eyesReportEnabled
+        ? "[vigília] consentimento de envio automático LIGADO — mudanças de cena irão ao Bento (mín. 30s)"
+        : "[vigília] envio automático desligado — frames só saem por /olhar")
+    }
+    return this.eyesReportEnabled
+  }
+
+  setEyesReportState() {
+    if (this.eyesReportTarget) {
+      this.eyesReportTarget.checked = this.eyesReportEnabled
+      this.eyesReportTarget.setAttribute("aria-pressed", this.eyesReportEnabled ? "true" : "false")
+      this.eyesReportTarget.title = this.eyesReportEnabled
+        ? "desligar envio automático de mudanças de cena"
+        : "ligar envio automático de mudanças de cena (consentimento explícito)"
+    }
+  }
+
+  // Bounded by the 30s floor, the in-flight dedupe, and the session cap.
+  async reportEyesChange() {
+    if (!this.eyesEnabled || !this.eyesReportEnabled) return false
+    if (this.eyesReportInFlight) return false
+    const now = Date.now()
+    if (this.eyesReportLastAt && now - this.eyesReportLastAt < this.eyesReportFloorMs) return false
+    if (this.eyesReportCount >= this.eyesReportCap) {
+      if (!this.eyesReportLimitNotified) {
+        this.eyesReportLimitNotified = true
+        if (!this.covert) this.consoleLine(`[vigília] limite de ${this.eyesReportCap} envios automáticos desta sessão atingido — desligue o envio automático ou reinicie a vigília`, "err")
+      }
+      return false
+    }
+    const blob = this.eyesLatestFrameBlob
+    if (!blob) return false
+    this.eyesReportInFlight = true
+    try {
+      const uploaded = await this.uploadEyesImage(blob)
+      if (!uploaded) return false
+      this.eyesReportLastAt = Date.now()
+      this.eyesReportCount += 1
+      const delivered = await this.postEyesReport(uploaded.id)
+      if (delivered && !this.covert) {
+        this.consoleLine(`[vigília] mudança enviada ao Bento (${this.eyesReportCount}) — frame ${uploaded.name}`)
+      }
+      return delivered
+    } finally {
+      this.eyesReportInFlight = false
+    }
+  }
+
+  // Quiet durable upload: same /v1/chat/files path and downscale policy as
+  // attachImage, but it never touches pendingImage, the input, or the line
+  // state, so the vigil can keep sampling while the upload runs.
+  async uploadEyesImage(blob) {
+    const file = new File([blob], `vigilia-${Date.now()}.jpg`, { type: "image/jpeg" })
+    const downscaled = await this.downscaleImage(file)
+    if (!downscaled) return null
+    const form = new FormData()
+    form.append("file", downscaled.blob, downscaled.name)
+    form.append("name", downscaled.name)
+    const csrf = document.querySelector('meta[name="csrf-token"]')?.content || ""
+    const controller = new (window.AbortController || AbortController)()
+    const timeout = setTimeout(() => controller.abort(), this.requestTimeoutMs || 120000)
+    try {
+      const response = await fetch("/v1/chat/files", {
+        method: "POST",
+        headers: { "X-CSRF-Token": csrf },
+        body: form,
+        signal: controller.signal
+      })
+      const payload = await response.json().catch(() => null)
+      if (!response.ok) return null
+      return { id: payload.id, name: payload.name }
+    } catch (_) {
+      return null
+    } finally {
+      clearTimeout(timeout)
+    }
+  }
+
+  postEyesReport(imageId) {
+    const controller = new (window.AbortController || AbortController)()
+    const timeout = setTimeout(() => controller.abort(), this.requestTimeoutMs || 120000)
+    return fetch("/v1/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "bento-mvp",
+        mode: this.mode,
+        messages: [{ role: "user", content: "👁 [vigília] uma mudança de cena foi detectada — dê uma olhada e comente o que você vê. Não aguarde instrução: observe agora." }],
+        max_tokens: 120,
+        temperature: 0.4,
+        image_id: imageId
+      }),
+      signal: controller.signal
+    })
+      .then((response) => response.ok)
+      .catch(() => false)
+      .finally(() => clearTimeout(timeout))
   }
 
   // --- file sharing tool -------------------------------------------------

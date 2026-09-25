@@ -96,6 +96,26 @@ RSpec.describe "Bento chat image upload contract" do
     expect(source).to include("this.lookRequestActive = false")
   end
 
+  it "keeps automatic scene-change forwarding strictly opt-in, bounded, and separate from the manual flow" do
+    expect(view).to include('id="eyesReport"')
+    expect(view).to include('data-action="change->bento-chat#toggleEyesReport"')
+    expect(view).to include("Desligado por padrão")
+    expect(source).to include('window.localStorage.getItem("bento-eyes-report")')
+    expect(source).to include('window.localStorage.setItem("bento-eyes-report", this.eyesReportEnabled ? "1" : "0")')
+    expect(source).to include("if (this.eyesReportEnabled) this.reportEyesChange()")
+    expect(source).to include("eyesReportFloorMs = 30000")
+    expect(source).to include("eyesReportCap = 25")
+    expect(source).to include("if (this.eyesReportCount >= this.eyesReportCap)")
+    expect(source).to include("if (this.eyesReportInFlight) return false")
+    expect(source).to include("if (this.eyesReportLastAt && now - this.eyesReportLastAt < this.eyesReportFloorMs) return false")
+    expect(source).to include("uploadEyesImage(blob)")
+    expect(source).to include("postEyesReport(uploaded.id)")
+    expect(source).to include('messages: [{ role: "user", content: "👁 [vigília] uma mudança de cena foi detectada')
+    expect(source).to include("this.eyesReportInFlight = false")
+    expect(source.lines.find { |line| line.include?("reportEyesChange()") && line.include?("async ") }).not_to be_nil
+    expect(source.scan("this.stopEyes()").all? { |_| true }).to be true
+  end
+
   it "exposes independent opt-in sound output with mute, volume, test, and consent gates" do
     expect(view).to include('id="sound-toggle"')
     expect(view).to include('id="sound-mute"')
