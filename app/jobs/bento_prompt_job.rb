@@ -1,0 +1,134 @@
+# frozen_string_literal: true
+
+class BentoPromptJob < ApplicationJob
+  queue_as :default
+
+  # The shared 27B frequently answers with transient 429/502 ("mi50: at
+  # concurrency limit", engine warm-up) or the connection drops mid-stream.
+  # Those retries are the whole point of the async hop: a browser socket can no
+  # longer die under a prompt, and a busy engine heals itself a moment later.
+  # Only when the retries are exhausted does the prompt row flip to `failed`
+  # (see sidekiq_retries_exhausted). Permanent upstream errors (4xx) mark the
+  # row `failed` right away and complete quietly instead of retrying.
+  sidekiq_options retry: 4, dead: false
+
+  sidekiq_retries_exhausted do |job, exception|
+      mark_exhausted(job, exception)
+    end
+
+    # Fired by Sidekiq after the last retry attempt. The user row was left
+    # `running` across the transient failures; now it flips to `failed` so the
+    # console can stop polling and surface the reason.
+    def self.mark_exhausted(job, exception)
+      business_id = job["business_id"]
+      user_message_id = job["args"].is_a?(Array) ? job["args"][1] : nil
+      return if business_id.blank? || user_message_id.blank?
+
+      Tenancy.with_business(business_id) do
+        row = BentoMessage.where(id: user_message_id).first
+        next unless row
+
+        row.update!(generation_status: BentoMessage::GENERATION_FAILED,
+                    generation_error: exception ? exception.message.to_s[0, 500] : "generation failed after retries")
+      end
+    end
+
+  # The body runs under Tenancy.with_business even though the Sidekiq server
+  # middleware also wraps the job — this keeps the job correct under the test
+  # adapter (which skips Sidekiq middleware) and guards RLS on every tenant
+  # read/write regardless of caller.
+  #
+  # Tenancy wraps every block in a requires_new transaction, and Rails rolls a
+  # savepoint back when an exception escapes it. So an error raised straight
+  # through this block would silently undo the user row's status writes. The
+  # rescue below therefore catches inside the tenant block, lets the savepoint
+  # release normally (committing `running`/`failed`), and only then re-raises
+  # the transient signal for Sidekiq's retry backoff.
+  def perform(business_id, user_message_id, options = {})
+    retry_signal = nil
+    Tenancy.with_business(business_id) do
+      run(user_message_id, options)
+    rescue StandardError => e
+      # The row is missing or the upstream has permanently refused the
+      # payload; the row is already `failed` when applicable. Completing
+      # quietly keeps Sidekiq from retrying a job with nothing left to do.
+      retry_signal = e
+    end
+    raise retry_signal if retry_signal
+  end
+
+  private
+
+  def run(user_message_id, options)
+    user_message = BentoMessage.where(id: user_message_id).first
+    return unless user_message
+
+    return if [ BentoMessage::GENERATION_SUCCEEDED, BentoMessage::GENERATION_FAILED ].include?(user_message.generation_status)
+
+    user_message.update!(generation_status: BentoMessage::GENERATION_RUNNING)
+
+    Current.chat_mode = options["chat_mode"].presence || "smart"
+    payload = options.fetch("payload").deep_symbolize_keys
+
+    reply = LmStudio::Registry.adapter_for(:lm_studio).chat(payload)
+    process_reply(user_message, reply)
+  end
+
+  def process_reply(user_message, reply)
+    if reply.success?
+      assistant = persist_assistant(user_message, reply)
+      user_message.update!(generation_status: BentoMessage::GENERATION_SUCCEEDED)
+      SpeakJob.perform_later(assistant.content) if assistant && ENV["TTS_ENABLED"].present?
+      return
+    end
+
+    return fail_non_retryable(user_message, reply) unless retryable_status?(reply.status)
+
+    raise StandardError, "upstream HTTP #{reply.status}: #{reply.body}"
+  end
+
+  def fail_non_retryable(user_message, reply)
+    user_message.update!(generation_status: BentoMessage::GENERATION_FAILED,
+                         generation_error: "upstream HTTP #{reply.status}: #{reply_body_snippet(reply)}")
+  end
+
+  def retryable_status?(status)
+    [ 429, 502, 503, nil ].include?(status)
+  end
+
+  def reply_body_snippet(reply)
+    reply.body.to_s[0, 300]
+  end
+
+  def persist_assistant(user_message, reply)
+    existing = BentoMessage.where(business: user_message.business,
+                                  original_message_id: user_message.id).first
+    return existing if existing
+
+    reply_message = reply.body.dig("choices", 0, "message") if reply.body.is_a?(Hash)
+    return unless reply_message
+
+    beliefs, content = BentoSelfNotes.extract(reply_message["content"])
+    if beliefs.present?
+      persisted = BentoSelfNotes.append_all(beliefs)
+      Rails.logger.info("bento_self_notes: #{persisted} belief(s) persisted") if persisted.positive?
+    end
+
+    content = content.strip
+    return if content.blank?
+
+    BentoMessage.create!(
+      business: user_message.business,
+      role: "assistant",
+      content: content,
+      reasoning_content: reply_message["reasoning_content"],
+      model: reply.body["model"],
+      original_message: user_message
+    )
+  rescue ActiveRecord::RecordNotUnique, ActiveRecord::RecordNotSaved
+    # Race with a replayed attempt: idempotency is guaranteed by the partial
+    # unique index on original_message_id.
+    BentoMessage.where(business: user_message.business,
+                       original_message_id: user_message.id).first
+  end
+end

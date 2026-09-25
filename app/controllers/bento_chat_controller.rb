@@ -60,7 +60,16 @@ class BentoChatController < ApplicationController
                        .limit(HISTORY_JSON_LIMIT)
                        .to_a
                        .reverse
-                       .map { |message| { id: message.id, role: message.role, content: message.content, reasoning_content: message.reasoning_content } }
+                       .map do |message|
+      {
+        id: message.id,
+        role: message.role,
+        content: message.content,
+        reasoning_content: message.reasoning_content,
+        generation_status: message.generation_status,
+        generation_error: message.generation_error.to_s[0, 300]
+      }
+    end
 
     render json: rows
   end
@@ -82,7 +91,13 @@ class BentoChatController < ApplicationController
     # recall/history/digest keep working; the full image travels only in the
     # engine payload.
     content_to_store = image ? "[imagem: #{image.name}]\n#{text}" : text
-    user_message = BentoMessage.create!(business: Current.business, user: current_user, role: "user", content: content_to_store)
+    user_message = BentoMessage.create!(
+      business: Current.business,
+      user: current_user,
+      role: "user",
+      content: content_to_store,
+      generation_status: BentoMessage::GENERATION_QUEUED
+    )
 
     # Bounded window: the last 20 verbatim user/assistant rows (oldest first),
     # excluding the row we just saved, then the current user message last.
@@ -111,15 +126,15 @@ class BentoChatController < ApplicationController
       system_block: system_block
     )
 
-    reply = LmStudio::Registry.adapter_for(:lm_studio).chat(payload)
+    # Generation runs asynchronously so the browser socket can never die under
+    # a long model call (and a busy 27B 502 can be retried by the worker).
+    # The user row stays `queued` and the frontend reconciles /messages after
+    # the 202 the same way it would after a slow synchronous reply.
+    BentoPromptJob.perform_later(Current.business_id, user_message.id,
+                                 "chat_mode" => Current.chat_mode, "payload" => payload)
 
-    if reply.success?
-      assistant = persist_assistant(reply)
-      SpeakJob.perform_later(assistant.content) if assistant && ENV["TTS_ENABLED"].present?
-      sanitize_beliefs_in_body(reply)
-    end
-
-    render_upstream(reply)
+    render json: { "id" => user_message.id, "status" => user_message.generation_status },
+           status: :accepted
   rescue ActiveRecord::RecordInvalid => e
     render json: { "error" => { "message" => e.record&.errors&.full_messages&.to_sentence.presence || "invalid record" } },
            status: :unprocessable_entity
@@ -360,53 +375,5 @@ class BentoChatController < ApplicationController
 
   def user_text
     Array(params[:messages]).reverse.find { |m| m["role"] == "user" && m["content"].present? }&.dig("content")
-  end
-
-  def persist_assistant(reply)
-    message = reply.body.dig("choices", 0, "message") if reply.body.is_a?(Hash)
-    return unless message
-
-    beliefs, content = BentoSelfNotes.extract(message["content"])
-    if beliefs.present?
-      persisted = BentoSelfNotes.append_all(beliefs)
-      Rails.logger.info("bento_self_notes: #{persisted} belief(s) persisted") if persisted.positive?
-    end
-
-    content = content.strip
-    return if content.blank?
-
-    message = BentoMessage.create!(
-      business: Current.business,
-      role: "assistant",
-      content: content,
-      reasoning_content: message["reasoning_content"],
-      model: reply.body["model"]
-    )
-
-    message
-  end
-
-  # The @belief lines are for the durable beliefs file only; the body that the
-  # client receives must never carry them (every surface, PC or phone, stays
-  # clean). persist_assistant runs first so beliefs are still seen for storage.
-  def sanitize_beliefs_in_body(reply)
-    return unless reply.body.is_a?(Hash)
-
-    message = reply.body.dig("choices", 0, "message")
-    return unless message
-
-    content = message["content"].to_s
-    return if content.blank?
-
-    _beliefs, clean = BentoSelfNotes.extract(content)
-    message["content"] = clean
-  end
-
-  def render_upstream(reply)
-    if reply.body.is_a?(Hash)
-      render json: reply.body, status: reply.status
-    else
-      render plain: reply.body, status: reply.status
-    end
   end
 end
