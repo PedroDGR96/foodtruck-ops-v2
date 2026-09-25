@@ -498,19 +498,26 @@ export default class extends Controller {
   async transcribeHouseAudio(blob, signal) {
     const endpoint = new URL("/v1/chat/transcribe", window.location.origin)
     if (endpoint.origin !== window.location.origin) return ""
+    const controller = new (window.AbortController || AbortController)()
+    const forwardAbort = () => controller.abort()
+    signal?.addEventListener?.("abort", forwardAbort)
+    const timeout = setTimeout(() => controller.abort(), this.requestTimeoutMs || 120000)
     const csrf = document.querySelector('meta[name="csrf-token"]')?.content || ""
     try {
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": blob.type, "X-CSRF-Token": csrf },
         body: blob,
-        signal
+        signal: controller.signal
       })
       if (!response.ok) return ""
       const payload = await response.json().catch(() => null)
       return String(payload?.text || "").trim()
     } catch (_) {
       return ""
+    } finally {
+      clearTimeout(timeout)
+      signal?.removeEventListener?.("abort", forwardAbort)
     }
   }
 
@@ -1246,11 +1253,14 @@ export default class extends Controller {
     const csrf = document.querySelector('meta[name="csrf-token"]')?.content || ""
     let state = "success"
     this.setActionState(this.lookRequestTarget, "loading")
+    const controller = new (window.AbortController || AbortController)()
+    const timeout = setTimeout(() => controller.abort(), this.requestTimeoutMs || 120000)
     try {
       const response = await fetch("/v1/chat/look", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
-        body: JSON.stringify({ event: "look_requested", interval_seconds: this.autoLookSeconds })
+        body: JSON.stringify({ event: "look_requested", interval_seconds: this.autoLookSeconds }),
+        signal: controller.signal
       })
       if (!response.ok) {
         state = "error"
@@ -1266,6 +1276,7 @@ export default class extends Controller {
       this.lookRequestActive = false
       if (!this.covert) this.consoleLine("[camera] look indisponível (sem conexão)", "err")
     } finally {
+      clearTimeout(timeout)
       this.setActionState(this.lookRequestTarget, state)
     }
   }
@@ -1706,11 +1717,14 @@ export default class extends Controller {
     form.append("file", file)
     form.append("name", name)
     const csrf = document.querySelector('meta[name="csrf-token"]')?.content || ""
+    const controller = new (window.AbortController || AbortController)()
+    const timeout = setTimeout(() => controller.abort(), this.requestTimeoutMs || 120000)
     try {
       const response = await fetch("/v1/chat/files", {
         method: "POST",
         headers: { "X-CSRF-Token": csrf },
-        body: form
+        body: form,
+        signal: controller.signal
       })
       const payload = await response.json().catch(() => null)
       if (!response.ok) {
@@ -1720,12 +1734,16 @@ export default class extends Controller {
       this.consoleLine(`compartilhado: ${payload?.name || name} (${file.size} B)`)
     } catch (_) {
       this.consoleLine("erro ao compartilhar (sem conexão)", "err")
+    } finally {
+      clearTimeout(timeout)
     }
   }
 
   async listFiles() {
+    const controller = new (window.AbortController || AbortController)()
+    const timeout = setTimeout(() => controller.abort(), this.requestTimeoutMs || 120000)
     try {
-      const response = await fetch("/v1/chat/files")
+      const response = await fetch("/v1/chat/files", { signal: controller.signal })
       if (!response.ok) {
         this.consoleLine(`erro ao listar arquivos (HTTP ${response.status})`, "err")
         return
@@ -1746,6 +1764,8 @@ export default class extends Controller {
       this.consoleLine("clique em um arquivo para baixar", "dim")
     } catch (_) {
       this.consoleLine("erro ao listar arquivos (sem conexão)", "err")
+    } finally {
+      clearTimeout(timeout)
     }
   }
 
@@ -1882,11 +1902,14 @@ export default class extends Controller {
 
     const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" })
     const csrf = document.querySelector('meta[name="csrf-token"]')?.content || ""
+    const controller = new (window.AbortController || AbortController)()
+    const timeout = setTimeout(() => controller.abort(), this.requestTimeoutMs || 120000)
     try {
       const response = await fetch("/v1/chat/transcribe", {
         method: "POST",
         headers: { "Content-Type": blob.type, "X-CSRF-Token": csrf },
-        body: blob
+        body: blob,
+        signal: controller.signal
       })
       const payload = await response.json().catch(() => null)
       if (!response.ok) {
@@ -1903,6 +1926,8 @@ export default class extends Controller {
       this.inputTarget.focus()
     } catch (_) {
       if (!this.covert) this.consoleLine("[audio] erro de transcrição (sem conexão)", "err")
+    } finally {
+      clearTimeout(timeout)
     }
   }
 
@@ -1969,8 +1994,10 @@ export default class extends Controller {
     }
     const generation = ++this.soundGeneration
     this.stopAudioSource()
+    const controller = new (window.AbortController || AbortController)()
+    const timeout = setTimeout(() => controller.abort(), this.requestTimeoutMs || 120000)
     try {
-      const response = await fetch(`/v1/chat/speech?text=${encodeURIComponent(text)}`)
+      const response = await fetch(`/v1/chat/speech?text=${encodeURIComponent(text)}`, { signal: controller.signal })
       if (generation !== this.soundGeneration || !this.soundEnabled || this.soundMuted) return
       if (!response.ok) {
         this.setAudioState("TTS local indisponível")
@@ -2014,6 +2041,7 @@ export default class extends Controller {
         this.consoleLine("[audio] falha ao reproduzir — tente /som", "err")
       }
     } finally {
+      clearTimeout(timeout)
       this.setSoundPlaybackState(controlTarget, false)
     }
   }

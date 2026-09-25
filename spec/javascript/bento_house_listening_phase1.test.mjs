@@ -212,3 +212,12 @@ test("House stop remains fail-closed when stream or context cleanup throws", () 
   assert.equal(h.houseListeningStream, null);
   assert.equal(h.houseListeningContext, null);
 });
+
+test("a hung house transcription times out and returns cleanly", async () => {
+  context.fetch = (url, opts) => new Promise((resolve, reject) => {
+    opts.signal.addEventListener("abort", () => reject(new Error("AbortError")));
+  });
+  const h = harness({ requestTimeoutMs: 5 });
+  const text = await h.transcribeHouseAudio(new Blob([]), undefined);
+  assert.equal(text, "");
+});
