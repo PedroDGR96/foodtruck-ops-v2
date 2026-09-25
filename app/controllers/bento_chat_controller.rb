@@ -14,6 +14,8 @@ class BentoChatController < ApplicationController
   HISTORY_JSON_LIMIT = 60
   DOWNLOAD_CHUNK_BYTES = 64.kilobytes
   TRANSCRIPTION_LIMIT_BYTES = 10.megabytes
+  LOOK_MIN_INTERVAL_SECONDS = 30
+  LOOK_DEFAULT_INTERVAL_SECONDS = 60
   CHAT_MODES = %w[smart fast].freeze
   DEFAULT_CHAT_MODE = "smart"
 
@@ -145,7 +147,24 @@ class BentoChatController < ApplicationController
     render json: { "text" => text }
   end
 
-  # gesture-unlocked AudioContext, so sound works on every surface regardless
+  def look
+    authorize :bento_chat, :look?
+    return render(json: { "error" => { "message" => "look requests must be JSON" } }, status: :unsupported_media_type) unless json_request?
+    return render(json: { "error" => { "message" => "unsupported look event" } }, status: :unprocessable_entity) unless params[:event].to_s == "look_requested"
+
+    interval = params[:interval_seconds].blank? ? LOOK_DEFAULT_INTERVAL_SECONDS : Integer(params[:interval_seconds], exception: false)
+    unless interval && interval.between?(LOOK_MIN_INTERVAL_SECONDS, 3600)
+      return render(json: { "error" => { "message" => "look interval must be between 30 and 3600 seconds" } }, status: :unprocessable_entity)
+    end
+
+    render json: {
+      "event" => "look_requested",
+      "request_id" => SecureRandom.uuid,
+      "consent_required" => true,
+      "interval_seconds" => interval
+    }
+  end
+
   # of the browser's installed TTS voices (several Linux builds expose none).
   def speech
     authorize :bento_chat, :speech?

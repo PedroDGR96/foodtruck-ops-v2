@@ -17,6 +17,7 @@ Rails.application.routes.draw do
 
   post "/v1/chat/completions", to: "bento_chat#create"
   post "/v1/chat/transcribe", to: "bento_chat#transcribe"
+  post "/v1/chat/look", to: "bento_chat#look"
   get "/v1/chat/messages", to: "bento_chat#messages"
   get "/v1/chat/speech", to: "bento_chat#speech"
   get "/v1/chat/files", to: "bento_chat#files"

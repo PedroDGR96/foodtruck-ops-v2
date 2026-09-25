@@ -15,7 +15,7 @@ import { Controller } from "@hotwired/stimulus"
 // Assistant replies may carry an `@file:name` / `@fim` block; the client
 // downloads the produced file and clips the block out of display and speech.
 export default class extends Controller {
-  static targets = ["log", "form", "input", "attach", "mic", "mode", "camera", "cameraPanel", "cameraPreview", "cameraSnapshot", "audioToggle", "callIndicator"]
+  static targets = ["log", "form", "input", "attach", "mic", "mode", "camera", "cameraPanel", "cameraPreview", "cameraSnapshot", "audioToggle", "callIndicator", "lookRequest", "lookCountdown", "autoLook", "autoLookInterval"]
 
   connect() {
     this.host = this.formTarget.dataset.host || "user@bento"
@@ -35,6 +35,11 @@ export default class extends Controller {
     this.cameraPending = false
     this.recordingGeneration = 0
     this.recordingPending = false
+    this.autoLookEnabled = false
+    this.autoLookSeconds = 60
+    this.autoLookTimer = null
+    this.autoLookCountdownTimer = null
+    this.lookRequestActive = false
     this.audioEnabled = this.loadAudioEnabled()
     this.pagehideHandler = () => {
       this.stopCamera()
@@ -150,6 +155,7 @@ export default class extends Controller {
     const raw = this.inputTarget.value
     const text = raw.trim()
     if (!text || this.inputTarget.disabled) return
+    this.clearAutoLook()
     this.inputTarget.value = ""
     this.inputTarget.focus()
 
@@ -280,6 +286,10 @@ export default class extends Controller {
   stopCamera() {
     this.cameraGeneration += 1
     this.cameraPending = false
+    this.autoLookEnabled = false
+    this.lookRequestActive = false
+    this.clearAutoLook()
+    if (this.autoLookTarget) this.autoLookTarget.checked = false
     if (this.cameraStream) {
       this.cameraStream.getTracks().forEach((track) => track.stop())
       this.cameraStream = null
@@ -305,7 +315,12 @@ export default class extends Controller {
         return
       }
       const file = new File([blob], `camera-${Date.now()}.jpg`, { type: "image/jpeg" })
-      this.attachImage(file)
+      this.attachImage(file, () => {
+        if (!this.lookRequestActive) return
+        this.inputTarget.value = "O que você está vendo?"
+        this.inputTarget.focus()
+        this.lookRequestActive = false
+      })
     }, "image/jpeg", 0.85)
   }
 
@@ -314,6 +329,85 @@ export default class extends Controller {
     this.cameraTarget.classList.toggle("active", active)
     this.cameraTarget.setAttribute("aria-pressed", active ? "true" : "false")
     this.cameraTarget.title = active ? "desligar câmera" : "ligar câmera"
+  }
+
+  async requestLook() {
+    const csrf = document.querySelector('meta[name="csrf-token"]')?.content || ""
+    try {
+      const response = await fetch("/v1/chat/look", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify({ event: "look_requested", interval_seconds: this.autoLookSeconds })
+      })
+      if (!response.ok) {
+        if (!this.covert) this.consoleLine(`[camera] look indisponível (HTTP ${response.status})`, "err")
+        return
+      }
+      this.lookRequestActive = true
+      if (!this.cameraStream) await this.toggleCamera()
+      if (this.cameraStream) this.captureSnapshot()
+      else this.lookRequestActive = false
+    } catch (_) {
+      this.lookRequestActive = false
+      if (!this.covert) this.consoleLine("[camera] look indisponível (sem conexão)", "err")
+    }
+  }
+
+  toggleAutoLook() {
+    if (!this.autoLookTarget.checked) {
+      this.autoLookEnabled = false
+      this.clearAutoLook()
+      return
+    }
+    if (!this.cameraStream) {
+      this.autoLookTarget.checked = false
+      if (!this.covert) this.consoleLine("[camera] ative a câmera antes do Auto-look", "err")
+      return
+    }
+    const interval = Number(this.autoLookIntervalTarget.value)
+    if (!Number.isInteger(interval) || interval < 30 || interval > 3600) {
+      this.autoLookTarget.checked = false
+      if (!this.covert) this.consoleLine("[camera] intervalo do Auto-look deve estar entre 30 e 3600s", "err")
+      return
+    }
+    this.autoLookEnabled = true
+    this.autoLookSeconds = interval
+    this.scheduleAutoLook()
+  }
+
+  scheduleAutoLook() {
+    this.clearAutoLookTimers()
+    if (!this.autoLookEnabled || !this.cameraStream) return
+    let remaining = this.autoLookSeconds
+    this.setLookCountdown(remaining)
+    this.autoLookCountdownTimer = setInterval(() => {
+      remaining -= 1
+      this.setLookCountdown(remaining)
+    }, 1000)
+    this.autoLookTimer = setTimeout(() => {
+      this.captureSnapshot()
+      this.scheduleAutoLook()
+    }, this.autoLookSeconds * 1000)
+  }
+
+  clearAutoLookTimers() {
+    if (this.autoLookTimer) clearTimeout(this.autoLookTimer)
+    if (this.autoLookCountdownTimer) clearInterval(this.autoLookCountdownTimer)
+    this.autoLookTimer = null
+    this.autoLookCountdownTimer = null
+    if (this.lookCountdownTarget) this.lookCountdownTarget.hidden = true
+  }
+
+  clearAutoLook() {
+    this.clearAutoLookTimers()
+    this.autoLookEnabled = false
+    if (this.autoLookTarget) this.autoLookTarget.checked = false
+  }
+
+  setLookCountdown(seconds) {
+    if (!this.lookCountdownTarget) return
+    this.lookCountdownTarget.textContent = `próximo look: ${Math.max(0, seconds)}s`
+    this.lookCountdownTarget.hidden = false
   }
 
   // --- vision (📎) -------------------------------------------------------
@@ -344,7 +438,7 @@ export default class extends Controller {
     if (btn) btn.classList.remove("has-image")
   }
 
-  attachImage(file) {
+  attachImage(file, onUploaded = () => {}) {
     if (this.uploadingImage) return
     this.uploadingImage = true
     this.inputTarget.disabled = true
@@ -372,6 +466,7 @@ export default class extends Controller {
             return
           }
           this.pendingImage = { id: payload.id, name: payload.name }
+          onUploaded()
           const btn = this.attachTarget
           if (btn) btn.classList.add("has-image")
           if (!this.covert) this.consoleLine(`imagem anexada: ${payload.name} — digite e Enter para enviar`)

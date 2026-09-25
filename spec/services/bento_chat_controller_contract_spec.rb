@@ -80,6 +80,21 @@ RSpec.describe "Bento chat image upload contract" do
     expect(source).to include("this.recordingGeneration += 1")
   end
 
+  it "requires explicit consent for Ask Bento to look and timed Auto-look snapshots" do
+    expect(view).to include('data-action="click->bento-chat#requestLook"')
+    expect(view).to include('data-action="change->bento-chat#toggleAutoLook"')
+    expect(view).to include('data-bento-chat-target="lookCountdown"')
+    expect(source).to include('fetch("/v1/chat/look"')
+    expect(source).to include('event: "look_requested"')
+    expect(source).to include("this.cameraStream")
+    expect(source).to include("interval < 30")
+    expect(source).to include("interval > 3600")
+    expect(source).to include("this.clearAutoLook()")
+    expect(source).to include("this.clearAutoLookTimers()")
+    expect(source).to include("this.captureSnapshot()")
+    expect(source).to include("this.lookRequestActive = false")
+  end
+
   it "blocks sends while an image upload is pending" do
     expect(source).to include("this.uploadingImage = true")
     expect(source).to include("if (this.uploadingImage)")

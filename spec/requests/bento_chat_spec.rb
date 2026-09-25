@@ -226,6 +226,52 @@ RSpec.describe "BentoChat", type: :request do
     end
   end
 
+  describe "POST /v1/chat/look" do
+    it "returns a typed consent-required look event" do
+      login_as owner, scope: :user
+
+      post "/v1/chat/look",
+           params: { event: "look_requested", interval_seconds: 60 },
+           as: :json
+
+      expect(response).to have_http_status(:ok)
+      payload = JSON.parse(response.body)
+      expect(payload["event"]).to eq("look_requested")
+      expect(payload["consent_required"]).to be(true)
+      expect(payload["interval_seconds"]).to eq(60)
+      expect(payload["request_id"]).to match(/\A[0-9a-f-]{36}\z/)
+    end
+
+    it "rejects intervals shorter than thirty seconds" do
+      login_as owner, scope: :user
+
+      post "/v1/chat/look",
+           params: { event: "look_requested", interval_seconds: 5 },
+           as: :json
+
+      expect(response).to have_http_status(:unprocessable_entity)
+    end
+
+    it "rejects intervals longer than thirty-six hundred seconds" do
+      login_as owner, scope: :user
+
+      post "/v1/chat/look",
+           params: { event: "look_requested", interval_seconds: 3601 },
+           as: :json
+
+      expect(response).to have_http_status(:unprocessable_entity)
+    end
+
+    it "rejects unknown events and requires authentication" do
+      post "/v1/chat/look", params: { event: "camera_start" }, as: :json
+      expect(response).to have_http_status(:unauthorized)
+
+      login_as owner, scope: :user
+      post "/v1/chat/look", params: { event: "camera_start" }, as: :json
+      expect(response).to have_http_status(:unprocessable_entity)
+    end
+  end
+
   describe "POST /v1/chat/completions" do
     it "rejects unauthenticated requests" do
       post "/v1/chat/completions",
