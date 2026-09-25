@@ -1,9 +1,26 @@
 name: bentolocal-ops
 
-# Loopback URLs for the dev services that run on the host network. The box's
-# firewall drops container->host traffic (even docker-proxy published ports),
-# so the app reaches host daemons (LM Studio :8000, whisper :8091, the core
-# bridge :8085) via the shared host loopback instead of a bridge route.
+# Process-wide env every Rails service needs, independent of networking.
+x-base-env: &base-env
+  RAILS_MAX_THREADS: 5
+  FILE_WATCHER_POLLING: "true"
+  LISTEN_POLLING: "true"
+  LANG: en_US.UTF-8
+  # Defense-in-depth for CVE-2026-66066 class (Active Storage/libvips):
+  # block untrusted libvips operations even if a future regression
+  # reintroduces attacker-controlled variant parameters.
+  VIPS_BLOCK_UNTRUSTED: "1"
+  # Field-level encryption key base. Fixed per-project value so
+  # ActiveRecord::Encryption derives the SAME key across every boot/restart
+  # (the app has no master.key; without this, secret_key_base is auto-generated
+  # and unstable, which makes ciphertext undecryptable on later boots).
+  ACTIVE_RECORD_ENCRYPTION_KEY_BASE: zjg4n6tgWnr9lremF3R+U7oacTFGg3kLIsebyAcvTbKaP0ModYdnGj2jGPQ2FOHx
+
+# Loopback URLs for the dev services. The box's firewall drops
+# container->host traffic (even docker-proxy published ports), so the dev
+# stack runs on the host network (network_mode: host below) and reaches the
+# host daemons (LM Studio :8000, whisper :8091, the :8085 core bridge)
+# through the shared host loopback rather than a bridge route.
 x-host-env: &host-env
   DATABASE_URL: postgresql://app:app@127.0.0.1:5435/bentolocal_ops_development?sslmode=require
   REDIS_URL: redis://127.0.0.1:6382/0
@@ -19,26 +36,6 @@ x-rails: &rails
     - "host.docker.internal:host-gateway"
   volumes:
     - .:/rails
-  environment:
-    DATABASE_URL: postgresql://app:app@db:5432/bentolocal_ops_development?sslmode=require
-    REDIS_URL: redis://redis:6379/0
-    RAILS_MAX_THREADS: 5
-    FILE_WATCHER_POLLING: "true"
-    LISTEN_POLLING: "true"
-    LANG: en_US.UTF-8
-    # Defense-in-depth for CVE-2026-66066 class (Active Storage/libvips):
-    # block untrusted libvips operations even if a future regression
-    # reintroduces attacker-controlled variant parameters.
-    VIPS_BLOCK_UNTRUSTED: "1"
-    # The Bento AI local model stack (LM Studio) off the dev host.
-    LM_STUDIO_URL: http://host.docker.internal:8000
-    STT_ENABLED: ${STT_ENABLED:-1}
-    STT_URL: ${STT_URL:-http://host.docker.internal:8091}
-    # Field-level encryption key base. Fixed per-project value so
-    # ActiveRecord::Encryption derives the SAME key across every boot/restart
-    # (the app has no master.key; without this, secret_key_base is auto-generated
-    # and unstable, which makes ciphertext undecryptable on later boots).
-    ACTIVE_RECORD_ENCRYPTION_KEY_BASE: zjg4n6tgWnr9lremF3R+U7oacTFGg3kLIsebyAcvTbKaP0ModYdnGj2jGPQ2FOHx
   depends_on:
     db:
       condition: service_healthy
@@ -98,17 +95,18 @@ services:
     profiles: ["dev"]
     network_mode: host
     environment:
-      <<: *host-env
+      <<: [*base-env, *host-env]
     # Clear a stale pid left by an unclean shutdown so the container reboots cleanly.
-    # Binds :4002 directly on the host loopback/LAN (host network mode).
-    command: sh -c "rm -f tmp/pids/server.pid && exec bin/rails server -b 0.0.0.0 -p 4002"
+    # Binds 127.0.0.1:4002 directly on the host (host network mode); caddy TLS
+    # front-off terminates LAN traffic.
+    command: sh -c "rm -f tmp/pids/server.pid && exec bin/rails server -b 127.0.0.1 -p 4002"
 
   worker:
     <<: *rails
     profiles: ["dev"]
     network_mode: host
     environment:
-      <<: *host-env
+      <<: [*base-env, *host-env]
     command: bundle exec sidekiq -C config/sidekiq.yml
 
   tailwind:
@@ -116,13 +114,14 @@ services:
     profiles: ["dev"]
     network_mode: host
     environment:
-      <<: *host-env
+      <<: [*base-env, *host-env]
     command: bin/rails tailwindcss:watch[always,poll]
 
   test:
     <<: *rails
     profiles: ["test"]
     environment:
+      <<: [*base-env]
       DATABASE_URL: postgresql://app:app@db:5432/bentolocal_ops_test?sslmode=require
       REDIS_URL: redis://redis:6379/1
       RAILS_ENV: test

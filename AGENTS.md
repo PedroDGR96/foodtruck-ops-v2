@@ -4,7 +4,7 @@ Run everything through the compose stack mounted at the repo root. The app image
 is built on first `run`; subsequent runs hit the cache and are fast.
 
 Local services (see `compose.yml`):
-- web: `http://localhost:4002` (dev app services run on the host network; Rails binds `:4002` directly — the box's firewall drops container→host traffic)
+- web: `http://localhost:4002` (dev app services run on the host network; Rails binds `127.0.0.1:4002` directly — the box's firewall drops container→host traffic)
 - postgres: `127.0.0.1:5435` (container `5432`, TLS with `sslmode=require`)
 - redis: `127.0.0.1:6382` (container `6379`)
 - Host daemons reached over loopback from the app: LM Studio `127.0.0.1:8000`, whisper `127.0.0.1:8091`
