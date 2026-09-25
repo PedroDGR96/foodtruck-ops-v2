@@ -835,12 +835,25 @@ export default class extends Controller {
     this.setAudioState("teste clicado")
     this.setSoundPlaybackState(this.soundTestTarget, true)
     const unlocked = await this.unlock()
-    if (!unlocked) this.setAudioState("áudio bloqueado — tentando HTMLAudio")
-    const nativePlayed = await this.playNativeTestTone()
-    let played = nativePlayed
-    if (!played) {
-      this.setAudioState("HTMLAudio falhou — usando Web Audio")
+    let played
+    if (unlocked) {
+      // Primary path: Web Audio. Do NOT probe the native element first —
+      // engines with a strict media CSP block data: URLs and flash a fake
+      // "falhou" even though the tone is about to play fine.
       played = this.playTestTone()
+      if (!played) {
+        this.setAudioState("Web Audio indisponível — tentando HTMLAudio")
+        played = await this.playNativeTestTone()
+      }
+    } else {
+      // AudioContext refused by autoplay policy: media elements still play,
+      // so they are the escape hatch here, not the probe.
+      this.setAudioState("áudio bloqueado — tentando HTMLAudio")
+      played = await this.playNativeTestTone()
+      if (!played) {
+        this.setAudioState("HTMLAudio falhou — usando Web Audio")
+        played = this.playTestTone()
+      }
     }
     this.setSoundPlaybackState(this.soundTestTarget, false)
     return played

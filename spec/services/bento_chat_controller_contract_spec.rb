@@ -3,6 +3,7 @@ require "rails_helper"
 RSpec.describe "Bento chat image upload contract" do
   let(:source) { Rails.root.join("app/javascript/controllers/bento_chat_controller.js").read }
   let(:view) { Rails.root.join("app/views/layouts/console.html.erb").read }
+  let(:csp) { Rails.root.join("config/initializers/content_security_policy.rb").read }
 
   it "exposes Smart/Fast selection, persists it locally, and sends the selected mode" do
     expect(view).to include('value="smart">Smart</option>')
@@ -107,7 +108,8 @@ RSpec.describe "Bento chat image upload contract" do
     expect(source).to include("await this.audioCtx.resume()")
     expect(source).to include("playTestTone()")
     expect(source).to include("playHtmlAudioFallback()")
-    expect(source).to include("const nativePlayed = await this.playNativeTestTone()")
+    expect(source).to include("Web Audio indisponível — tentando HTMLAudio")
+    expect(source.scan("playNativeTestTone()").length).to be >= 2
     expect(source).to include("if (!played)")
     expect(source).to include("toneWavDataUrl()")
     expect(source).to include("data:audio/wav;base64,")
@@ -122,6 +124,11 @@ RSpec.describe "Bento chat image upload contract" do
     expect(source).to include("source.start()")
     expect(source).to include("this.audioGain.gain.value = this.soundMuted ? 0 : this.soundVolume")
     expect(source).to include("this.soundStateTarget.textContent")
+  end
+
+  it "lets the sound feature load data: media despite the otherwise strict CSP" do
+    expect(csp).to include("policy.default_src :self")
+    expect(csp).to include("policy.media_src :self, :data")
   end
 
   it "exposes a distinct turn-based Call option with explicit phases and no ambient capture" do
