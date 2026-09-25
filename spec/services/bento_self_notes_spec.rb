@@ -58,9 +58,16 @@ RSpec.describe BentoSelfNotes do
       expect(File.exist?(@notes_path)).to be(false)
     end
 
-    it "rejects notes that look like markdown structure (# headers and = underlines)" do
+    it "returns an empty string when the self-notes file cannot be read" do
+      ENV["BENTO_SELF_NOTES_PATH"] = @notes_dir
+
+      expect(described_class.read).to eq("")
+    end
+
+    it "rejects notes that look like markdown structure (# headers, = underlines, --- rules)" do
       expect(described_class.append("# eu sou o que sou")).to be(false)
       expect(described_class.append("==== eu sou o que sou")).to be(false)
+      expect(described_class.append("--- eu sou o que sou")).to be(false)
       expect(File.exist?(@notes_path)).to be(false)
     end
 
@@ -90,23 +97,23 @@ RSpec.describe BentoSelfNotes do
     it "falls back to the shared file outside any tenant" do
       ENV.delete("BENTO_SELF_NOTES_PATH")
 
-      expect(described_class.path).to eq(Rails.root.join("config/bento/bento-self.md"))
+      expect(described_class.path).to eq(BentoRuntimeDir.root.join("bento-self.md"))
     end
 
     it "keeps beliefs in a per-business file and never leaks across tenants" do
       ENV.delete("BENTO_SELF_NOTES_PATH")
+      ENV["BENTO_RUNTIME_DIR"] = @notes_dir
       business_a = create(:business)
       business_b = create(:business)
-      begin
-        Tenancy.with_business(business_a) { described_class.append("crença da casa A") }
 
-        path_a = Rails.root.join("config/bento/self-notes", "#{business_a.id}.md")
-        expect(File.exist?(path_a)).to be(true)
-        expect(File.read(path_a)).to include("- crença da casa A")
-        expect(Tenancy.with_business(business_b) { described_class.read }).to eq("")
-      ensure
-        FileUtils.rm_rf(Rails.root.join("config/bento/self-notes"))
-      end
+      Tenancy.with_business(business_a) { described_class.append("crença da casa A") }
+
+      path_a = BentoRuntimeDir.root.join("self-notes", "#{business_a.id}.md")
+      expect(File.exist?(path_a)).to be(true)
+      expect(File.read(path_a)).to include("- crença da casa A")
+      expect(Tenancy.with_business(business_b) { described_class.read }).to eq("")
+    ensure
+      ENV.delete("BENTO_RUNTIME_DIR")
     end
   end
 end

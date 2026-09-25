@@ -79,4 +79,18 @@ RSpec.describe BentoSystemBlock do
     expect(block).to eq("alma\n\n===== MEMÓRIA — o que nós somos =====\nmemória")
     expect(block).not_to include("CRENÇAS")
   end
+
+  it "tolerates an unreadable self-notes file in hybrid mode (no 500 on the chat path)" do
+    Dir.mktmpdir do |dir|
+      ENV["BENTO_SELF_NOTES_PATH"] = dir
+      begin
+        block = BentoSystemBlock.build(soul: "alma", memory: "memória", memory_mode: "hybrid")
+
+        expect(block).to include("crenças vivas")
+        expect(block).not_to include("nil")
+      ensure
+        ENV.delete("BENTO_SELF_NOTES_PATH")
+      end
+    end
+  end
 end

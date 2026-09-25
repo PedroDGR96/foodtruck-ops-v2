@@ -8,14 +8,16 @@ class BentoSelfNotes
       return ENV["BENTO_SELF_NOTES_PATH"] if ENV["BENTO_SELF_NOTES_PATH"].present?
 
       if Current.business_id
-        Rails.root.join("config/bento/self-notes", "#{Current.business_id}.md")
+        BentoRuntimeDir.root.join("self-notes", "#{Current.business_id}.md")
       else
-        Rails.root.join("config/bento/bento-self.md")
+        BentoRuntimeDir.root.join("bento-self.md")
       end
     end
 
     def read
       File.exist?(path) ? File.read(path, encoding: "UTF-8") : ""
+    rescue SystemCallError
+      ""
     end
 
     # Splits @belief lines out of a reply into (notes, remaining content).
@@ -33,12 +35,12 @@ class BentoSelfNotes
       persisted
     end
 
-    # Beliefs are plain prose; anything that looks like a markdown structural
-    # line (# headers, = underlines, ---) is rejected so the growing beliefs
+    # Beliefs are plain prose; anything that looks like a markdown structural line
+    # (# headers, = underlines, --- rules) is rejected so the growing beliefs
     # layer can never impersonate the immutable core blocks.
     def append(note)
       note = note.to_s.strip
-      return false if note.blank? || note.length > MAX_NOTE_LENGTH || note.match?(/\A[#=]/)
+      return false if note.blank? || note.length > MAX_NOTE_LENGTH || note.match?(/\A(?:#|=|---)/)
 
       notes = read
       duplicates = notes.split("\n").any? { |line| line.strip.sub(/\A-\s*/, "").downcase == note.downcase }

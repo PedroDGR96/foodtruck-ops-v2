@@ -24,10 +24,16 @@ RSpec.describe BentoMemoryMode do
     expect(described_class.current).to eq("hybrid")
   end
 
-  it "falls back to hybrid when the mode file cannot be read" do
+  it "falls back to conservative static when the mode file is unreadable" do
     ENV["BENTO_MEMORY_MODE_PATH"] = File.dirname(@mode_path)
 
-    expect(described_class.current).to eq("hybrid")
+    expect(described_class.current).to eq("static")
+  end
+
+  it "derives the default path from the runtime dir" do
+    ENV.delete("BENTO_MEMORY_MODE_PATH")
+
+    expect(described_class.path).to eq(BentoRuntimeDir.root.join("memory-mode"))
   end
 
   it "persists a valid mode and reports it" do
