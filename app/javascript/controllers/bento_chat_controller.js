@@ -15,7 +15,7 @@ import { Controller } from "@hotwired/stimulus"
 // Assistant replies may carry an `@file:name` / `@fim` block; the client
 // downloads the produced file and clips the block out of display and speech.
 export default class extends Controller {
-  static targets = ["log", "form", "input", "attach", "mic", "mode", "camera", "cameraPanel", "cameraPreview", "cameraSnapshot", "audioToggle", "callIndicator", "lookRequest", "lookCountdown", "autoLook", "autoLookInterval", "soundToggle", "soundMute", "soundVolume", "soundState", "soundTest", "playResponse", "callButton", "callPanel", "callState", "callRecording", "callListening", "callSpeaking", "callMute", "callStop", "callHear", "clearHistory", "stealthToggle", "houseMode", "houseWakeWord", "houseVadThreshold", "houseSilence", "houseStart", "houseState", "houseIndicator", "housePanic", "houseMenuLabel"]
+  static targets = ["log", "form", "input", "attach", "mic", "mode", "camera", "cameraPanel", "cameraPreview", "cameraSnapshot", "audioToggle", "callIndicator", "lookRequest", "lookCountdown", "autoLook", "autoLookInterval", "soundToggle", "soundMute", "soundVolume", "soundState", "soundTest", "playResponse", "callButton", "callPanel", "callState", "callRecording", "callListening", "callSpeaking", "callMute", "callStop", "callHear", "callClose", "clearHistory", "stealthToggle", "houseMode", "houseWakeWord", "houseVadThreshold", "houseSilence", "houseStart", "houseState", "houseIndicator", "housePanic", "houseMenuLabel"]
 
   connect() {
     this.host = this.formTarget.dataset.host || "user@bento"
@@ -76,6 +76,19 @@ export default class extends Controller {
     this.houseTurnBusy = false
     this.pagehideHandler = () => this.panicStop()
     window.addEventListener("pagehide", this.pagehideHandler)
+    this.callKeydownHandler = (event) => {
+      if (event.key === "Escape" && this.callActive) {
+        event.preventDefault()
+        this.dismissCall()
+      }
+    }
+    this.callOutsideHandler = (event) => {
+      if (!this.callActive) return
+      if (event.target.closest?.("#call-panel, #line, .camera-panel, #log")) return
+      this.dismissCall()
+    }
+    document.addEventListener("keydown", this.callKeydownHandler)
+    document.addEventListener("click", this.callOutsideHandler)
     this.visibilityHandler = () => {
       if (document.visibilityState === "visible") this.reloadLatestHistory()
       else this.panicStop()
@@ -117,6 +130,8 @@ export default class extends Controller {
     document.removeEventListener("pointerdown", this.unlockHandler)
     document.removeEventListener("touchstart", this.unlockHandler)
     document.removeEventListener("keydown", this.unlockHandler)
+    document.removeEventListener("keydown", this.callKeydownHandler)
+    document.removeEventListener("click", this.callOutsideHandler)
     this.logTarget.removeEventListener("click", this.downloadHandler)
     this.modeTarget.removeEventListener("change", this.modeHandler)
     this.panicStop()
@@ -149,6 +164,24 @@ export default class extends Controller {
   toggleCall() {
     if (this.callActive) this.stopCall()
     else this.setCallState(true)
+  }
+
+  dismissCall() {
+    const wasActive = this.callActive
+    this.stopCall()
+    if (wasActive && this.callButtonTarget?.focus) this.callButtonTarget.focus()
+    return wasActive
+  }
+
+  callKeydownHandler(event) {
+    if (event.key !== "Escape" || !this.callActive) return false
+    event.preventDefault()
+    return this.dismissCall()
+  }
+
+  callOutsideHandler(event) {
+    if (!this.callActive || event.target.closest?.("#call-panel, #line, .camera-panel, #log")) return false
+    return this.dismissCall()
   }
 
   stopCall() {
