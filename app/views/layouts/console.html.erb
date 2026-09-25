@@ -126,6 +126,21 @@
             <button type="button" data-bento-chat-target="closeMenus" data-action="click->bento-chat#dismissMenus">Fechar opções</button>
           </div>
         </details>
+        <button type="button" id="eyes-toggle" data-bento-chat-target="eyesToggle"
+                aria-label="ativar vigilância local" aria-pressed="false" title="vigília local (amostra de frames)"
+                data-action="click->bento-chat#toggleEyes">👀</button>
+        <details class="option-menu eyes-menu" data-bento-chat-target="eyesMenu" data-transient-menu="eyes">
+          <summary data-bento-chat-target="eyesMenuSummary" aria-label="abrir opções de vigilância">vigília <span class="menu-value" data-bento-chat-target="eyesState">off</span></summary>
+          <div class="option-menu-content eyes-options">
+            <label for="eyesInterval">a cada</label>
+            <input type="number" id="eyesInterval" min="3" max="30" step="1" value="5"
+                   data-bento-chat-target="eyesInterval" aria-label="intervalo de vigília em segundos"
+                   data-action="change->bento-chat#setEyesInterval"><span>s</span>
+            <p>Amostragem local de frames da câmera, somente para detecção de mudança de cena. Nada é gravado nem enviado até você pedir (/olhar).</p>
+            <button type="button" data-bento-chat-target="closeMenus" data-action="click->bento-chat#dismissMenus">Fechar opções</button>
+          </div>
+        </details>
+        <span class="eyes-indicator" data-bento-chat-target="eyesIndicator" role="status" aria-live="polite" hidden></span>
         <span class="history-controls" role="group" aria-label="controles de histórico">
           <button type="button" id="clear-history" data-bento-chat-target="clearHistory"
                   aria-label="limpar histórico visível" title="limpar somente a visão atual"
