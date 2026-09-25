@@ -67,11 +67,11 @@ test("sound output defaults off and playback is consent-gated", async () => {
   assert.equal(h.soundEnabled, false);
 });
 
-test("sound toggle, mute, volume, and test are explicit and persisted", () => {
+test("sound toggle, mute, volume, and test are explicit and persisted", async () => {
   context.window.localStorage.values = {};
   let played = null;
   let unlocked = 0;
-  const h = harness({ speak: (text) => { played = text; }, unlock() { unlocked += 1; } });
+  const h = harness({ speak: (text) => { played = text; }, unlock() { unlocked += 1; return true; }, playTestTone() { played = "tone"; return true; } });
   h.toggleSound();
   assert.equal(h.soundEnabled, true);
   assert.equal(unlocked, 1);
@@ -81,11 +81,11 @@ test("sound toggle, mute, volume, and test are explicit and persisted", () => {
   h.setSoundVolume(0.25);
   assert.equal(h.soundVolume, 0.25);
   h.toggleSoundMute();
-  h.testSound();
-  assert.match(played, /teste de som/);
+  await h.testSound();
+  assert.match(played, /tone/);
 });
 
-test("Hear response unlocks persisted sound before attempting playback", () => {
+test("Hear response unlocks persisted sound before attempting playback", async () => {
   context.window.localStorage.values = { "bento-sound-enabled": "1" };
   let unlocked = 0;
   let spoke = null;
@@ -93,12 +93,22 @@ test("Hear response unlocks persisted sound before attempting playback", () => {
     soundEnabled: true,
     audioCtx: null,
     lastResponseText: "resposta salva",
-    unlock() { unlocked += 1; this.audioCtx = audioContext("suspended"); },
+    unlock() { unlocked += 1; this.audioCtx = audioContext("suspended"); return true; },
     speak(text) { spoke = text; }
   });
-  h.playLastResponse();
+  await h.playLastResponse();
   assert.equal(unlocked, 1);
   assert.equal(spoke, "resposta salva");
+});
+
+test("direct Test sound click unlocks a suspended context and starts an audible tone", async () => {
+  const audio = audioContext("suspended");
+  context.window.AudioContext = class { constructor() { return audio; } };
+  const h = harness({ soundEnabled: true, audioCtx: null });
+  assert.equal(await h.testSound(), true);
+  assert.equal(audio.state, "running");
+  assert.equal(audio.oscillator.started, true);
+  assert.equal(h.soundTestTarget.disabled, false);
 });
 
 test("sound and response controls expose disabled, autoplay, and TTS error states", async () => {
@@ -119,14 +129,26 @@ test("sound and response controls expose disabled, autoplay, and TTS error state
 });
 
 function audioContext(state = "running") {
-  return {
+  const audio = {
     state,
+    currentTime: 0,
     destination: {},
-    resume: async () => {},
+    resume: async function () { this.state = "running"; },
     decodeAudioData: async () => ({}),
-    createGain: () => ({ gain: { value: 1 }, connect() {} }),
+    createGain: () => ({ gain: { value: 1, setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} }),
+    createOscillator: () => ({ frequency: {}, connect() {}, start() { this.started = true; }, stop() {} }),
     createBufferSource: () => ({ connect() {}, start() { this.started = true; } })
   };
+  audio.oscillator = { started: false };
+  const originalCreateOscillator = audio.createOscillator;
+  audio.createOscillator = () => {
+    audio.oscillator.started = false;
+    const oscillator = originalCreateOscillator();
+    const originalStart = oscillator.start;
+    oscillator.start = function () { this.started = true; audio.oscillator.started = true; originalStart.call(this); };
+    return oscillator;
+  };
+  return audio;
 }
 
 test("pending playback is invalidated by disable", async () => {
