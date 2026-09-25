@@ -29,7 +29,10 @@ bin/setup
    — as the **migration-owner** (`app_owner`) role: migrates the schema
    (`rails db:prepare`) and grants schema/table privileges to the `app` role.
 3. `docker compose --profile dev up -d web worker tailwind` — starts the
-   Rails server (port 3000), Sidekiq, and the Tailwind watcher.
+   Rails server (host network, bound to `4002`), Sidekiq, and the Tailwind
+   watcher. The dev app services run on the host network because this box's
+   firewall drops container→host traffic; they reach the host daemons
+   (LM Studio `:8000`, whisper `:8091`) via `127.0.0.1`.
 4. A boot check (`rails runner`) and the success message
    `Bento Local Ops is running at http://localhost:4002/up`.
 

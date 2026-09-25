@@ -38,7 +38,8 @@ RSpec.describe "bento-whisper daemon contract" do
     expect(unit).to include("WantedBy=default.target")
     expect(config).to include("STT_ENABLED=1")
     expect(config).to include("STT_URL=http://host.docker.internal:8091")
-    expect(compose).to include("STT_ENABLED: ${STT_ENABLED:-0}")
-    expect(compose).to include("STT_URL: ${STT_URL:-http://host.docker.internal:8091}")
+    expect(compose).to include("STT_ENABLED: ${STT_ENABLED:-1}")
+    expect(compose).to include("STT_URL: http://127.0.0.1:8091")
+    expect(compose).to include("network_mode: host")
   end
 end
