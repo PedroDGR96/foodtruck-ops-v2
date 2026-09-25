@@ -1,5 +1,16 @@
 name: bentolocal-ops
 
+# Loopback URLs for the dev services that run on the host network. The box's
+# firewall drops container->host traffic (even docker-proxy published ports),
+# so the app reaches host daemons (LM Studio :8000, whisper :8091, the core
+# bridge :8085) via the shared host loopback instead of a bridge route.
+x-host-env: &host-env
+  DATABASE_URL: postgresql://app:app@127.0.0.1:5435/bentolocal_ops_development?sslmode=require
+  REDIS_URL: redis://127.0.0.1:6382/0
+  LM_STUDIO_URL: http://127.0.0.1:8000
+  STT_ENABLED: ${STT_ENABLED:-1}
+  STT_URL: http://127.0.0.1:8091
+
 x-rails: &rails
   build:
     context: .
@@ -21,7 +32,7 @@ x-rails: &rails
     VIPS_BLOCK_UNTRUSTED: "1"
     # The Bento AI local model stack (LM Studio) off the dev host.
     LM_STUDIO_URL: http://host.docker.internal:8000
-    STT_ENABLED: ${STT_ENABLED:-0}
+    STT_ENABLED: ${STT_ENABLED:-1}
     STT_URL: ${STT_URL:-http://host.docker.internal:8091}
     # Field-level encryption key base. Fixed per-project value so
     # ActiveRecord::Encryption derives the SAME key across every boot/restart
@@ -85,19 +96,27 @@ services:
   web:
     <<: *rails
     profiles: ["dev"]
-    ports:
-      - "4002:3000"
+    network_mode: host
+    environment:
+      <<: *host-env
     # Clear a stale pid left by an unclean shutdown so the container reboots cleanly.
-    command: sh -c "rm -f tmp/pids/server.pid && exec bin/rails server -b 0.0.0.0"
+    # Binds :4002 directly on the host loopback/LAN (host network mode).
+    command: sh -c "rm -f tmp/pids/server.pid && exec bin/rails server -b 0.0.0.0 -p 4002"
 
   worker:
     <<: *rails
     profiles: ["dev"]
+    network_mode: host
+    environment:
+      <<: *host-env
     command: bundle exec sidekiq -C config/sidekiq.yml
 
   tailwind:
     <<: *rails
     profiles: ["dev"]
+    network_mode: host
+    environment:
+      <<: *host-env
     command: bin/rails tailwindcss:watch[always,poll]
 
   test:
