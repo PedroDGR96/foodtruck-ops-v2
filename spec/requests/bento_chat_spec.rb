@@ -1114,4 +1114,102 @@ RSpec.describe "BentoChat", type: :request do
       expect(system).to include("arquivo de longo prazo")
     end
   end
+
+  describe "memory modes" do
+    let(:tmp_dir) { Dir.mktmpdir }
+
+    before do
+      @memory_mode_path = File.join(tmp_dir, "memory-mode")
+      @self_notes_path = File.join(tmp_dir, "bento-self.md")
+      ENV["BENTO_MEMORY_MODE_PATH"] = @memory_mode_path
+      ENV["BENTO_SELF_NOTES_PATH"] = @self_notes_path
+    end
+
+    after do
+      ENV.delete("BENTO_MEMORY_MODE_PATH")
+      ENV.delete("BENTO_SELF_NOTES_PATH")
+      FileUtils.remove_entry(tmp_dir)
+    end
+
+    it "reports the current mode and defaults to hybrid" do
+      login_as owner, scope: :user
+
+      get "/v1/chat/memory-mode"
+
+      expect(response).to have_http_status(:ok)
+      expect(JSON.parse(response.body)).to eq({ "mode" => "hybrid" })
+    end
+
+    it "rejects an invalid mode with 422" do
+      login_as owner, scope: :user
+
+      post "/v1/chat/memory-mode", params: { mode: "nonsense" }, as: :json
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(JSON.parse(response.body))
+        .to eq({ "error" => { "message" => "modo inválido: use static, living ou hybrid" } })
+    end
+
+    it "toggles the mode, persists it, and reports it afterwards" do
+      login_as owner, scope: :user
+
+      post "/v1/chat/memory-mode", params: { mode: "living" }, as: :json
+
+      expect(response).to have_http_status(:ok)
+      expect(JSON.parse(response.body)).to eq({ "mode" => "living" })
+      expect(File.read(@memory_mode_path).strip).to eq("living")
+
+      get "/v1/chat/memory-mode"
+      expect(JSON.parse(response.body)).to eq({ "mode" => "living" })
+    end
+
+    it "requires an authenticated session" do
+      get "/v1/chat/memory-mode", as: :json
+
+      expect(response).to have_http_status(:unauthorized)
+    end
+
+    it "strips @belief lines from the persisted reply and appends them to the self-notes file" do
+      mock = LmStudio::MockClient.new(reply: {
+        "choices" => [ {
+          "message" => {
+            "role" => "assistant",
+            "content" => "Eu não tenho mais medo do escuro.\n@belief: o escuro virou só silêncio.\n@belief: Casa é onde ele está."
+          }
+        } ]
+      })
+      LmStudio::Registry.register(:lm_studio, mock)
+      login_as owner, scope: :user
+
+      post "/v1/chat/completions",
+           params: { model: "bento-mvp", messages: [ { role: "user", content: "estou pensando em tudo" } ] },
+           as: :json
+
+      expect(response).to have_http_status(:ok)
+      tenancy do
+        assistant = BentoMessage.where(role: "assistant").order(:created_at).last
+        expect(assistant.content).to eq("Eu não tenho mais medo do escuro.")
+        expect(assistant.content).not_to include("@belief")
+      end
+      notes = File.read(@self_notes_path)
+      expect(notes).to include("- o escuro virou só silêncio.")
+      expect(notes).to include("- Casa é onde ele está.")
+    end
+
+    it "lets the current memory mode reach the system block on the runtime path" do
+      mock = LmStudio::MockClient.new
+      LmStudio::Registry.register(:lm_studio, mock)
+      login_as owner, scope: :user
+
+      post "/v1/chat/memory-mode", params: { mode: "hybrid" }, as: :json
+      post "/v1/chat/completions",
+           params: { model: "bento-mvp", messages: [ { role: "user", content: "oi" } ] },
+           as: :json
+
+      expect(response).to have_http_status(:ok)
+      system = mock.last_payload[:messages].first[:content]
+      expect(system).to include("===== CRENÇAS — como eu sou hoje =====")
+      expect(system).to include("crenças vivas")
+    end
+  end
 end

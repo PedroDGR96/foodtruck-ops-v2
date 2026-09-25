@@ -37,4 +37,43 @@ RSpec.describe BentoSystemBlock do
 
     expect(block).to eq("alma\n\n===== MEMÓRIA — o que nós somos =====\nmemória")
   end
+
+  it "injects the self-notes block and the belief instruction in hybrid mode" do
+    block = BentoSystemBlock.build(
+      soul: "alma",
+      memory: "memória",
+      self_notes: "- o escuro virou só silêncio",
+      memory_mode: "hybrid"
+    )
+
+    expect(block).to include("memória")
+    expect(block).to include("\n\n===== CRENÇAS — como eu sou hoje =====\n- o escuro virou só silêncio")
+    expect(block).to include("crenças vivas")
+    expect(block).to include("@belief:")
+  end
+
+  it "drops the memory block and injects only self-notes in living mode" do
+    block = BentoSystemBlock.build(
+      soul: "alma",
+      memory: "memória",
+      self_notes: "- eu sou o que sou hoje",
+      memory_mode: "living"
+    )
+
+    expect(block).not_to include("memória")
+    expect(block).to include("\n\n===== CRENÇAS — como eu sou hoje =====\n- eu sou o que sou hoje")
+    expect(block).to include("crenças vivas")
+  end
+
+  it "keeps the exact static contract and ignores self-notes when mode is static" do
+    block = BentoSystemBlock.build(
+      soul: "alma",
+      memory: "memória",
+      self_notes: "- eu sou o que sou hoje",
+      memory_mode: "static"
+    )
+
+    expect(block).to eq("alma\n\n===== MEMÓRIA — o que nós somos =====\nmemória")
+    expect(block).not_to include("CRENÇAS")
+  end
 end

@@ -95,7 +95,7 @@ class BentoChatController < ApplicationController
     system_block = if covert_mode?
                      BentoCoderSystem.build(recall: recall, long_term: long_term)
     else
-                     BentoSystemBlock.build(recall: recall)
+                     BentoSystemBlock.build(recall: recall, memory_mode: BentoMemoryMode.current)
     end
 
     system_block += "\n\n#{BentoCoderDirective.content}" if covert_mode?
@@ -237,6 +237,28 @@ class BentoChatController < ApplicationController
     self.response_body = blob_stream(blob)
   end
 
+  # Memory-mode toggle surface for the console (/memoria command). The mode is
+  # a config-level file shared by every tenant, exactly like the soul/memory
+  # blocks. Served with the session-cookie CSRF gate (console-only command).
+  def memory_mode
+    authorize :bento_chat, :memory_mode?
+
+    render json: { mode: BentoMemoryMode.current }
+  end
+
+  def set_memory_mode
+    authorize :bento_chat, :memory_mode?
+
+    mode = params[:mode].to_s
+    unless BentoMemoryMode::MODES.include?(mode)
+      return render(json: { "error" => { "message" => "modo inválido: use static, living ou hybrid" } },
+                    status: :unprocessable_entity)
+    end
+
+    BentoMemoryMode.set!(mode)
+    render json: { mode: BentoMemoryMode.current }
+  end
+
   private
 
   # Resolve the optional image_id into a tenant-scoped image BentoFile within
@@ -343,13 +365,24 @@ class BentoChatController < ApplicationController
     content = message["content"].to_s
     return if content.blank?
 
-    BentoMessage.create!(
+    beliefs, content = BentoSelfNotes.extract(content)
+    content = content.strip
+    return if content.blank?
+
+    message = BentoMessage.create!(
       business: Current.business,
       role: "assistant",
       content: content,
       reasoning_content: message["reasoning_content"],
       model: reply.body["model"]
     )
+
+    if beliefs.present?
+      persisted = BentoSelfNotes.append_all(beliefs)
+      Rails.logger.info("bento_self_notes: #{persisted} belief(s) persisted") if persisted.positive?
+    end
+
+    message
   end
 
   def render_upstream(reply)

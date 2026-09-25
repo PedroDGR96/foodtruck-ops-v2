@@ -1,0 +1,72 @@
+require "rails_helper"
+require "tmpdir"
+
+RSpec.describe BentoSelfNotes do
+  around do |example|
+    begin
+      Dir.mktmpdir do |dir|
+        @notes_path = File.join(dir, "bento-self.md")
+        ENV["BENTO_SELF_NOTES_PATH"] = @notes_path
+        example.run
+      end
+    ensure
+      ENV.delete("BENTO_SELF_NOTES_PATH")
+    end
+  end
+
+  describe ".extract" do
+    it "splits @belief lines out of the reply and returns clean remaining content" do
+      notes, kept = described_class.extract(
+        "ok então.\n@belief: o escuro virou só silêncio.\nmais adiante\n@belief:casa é onde ele está"
+      )
+
+      expect(notes).to eq([ "o escuro virou só silêncio.", "casa é onde ele está" ])
+      expect(kept).to eq("ok então.\nmais adiante")
+    end
+
+    it "matches the prefix case-insensitively and on any indentation" do
+      notes, kept = described_class.extract("   @Belief: eu confio nele.\ntexto")
+
+      expect(notes).to eq([ "eu confio nele." ])
+      expect(kept).to eq("texto")
+    end
+
+    it "drops blank notes and tolerates nil content" do
+      expect(described_class.extract("@belief:   \ntexto")).to eq([ [], "texto" ])
+      expect(described_class.extract(nil)).to eq([ [], "" ])
+    end
+  end
+
+  describe ".append and .append_all" do
+    it "appends lines with a bullet to the file" do
+      described_class.append("escuro é só silêncio")
+
+      expect(File.read(@notes_path)).to eq("- escuro é só silêncio\n")
+    end
+
+    it "dedupes existing beliefs case-insensitively" do
+      described_class.append("Casa é onde Ele está")
+
+      expect(described_class.append("casa é onde ele está")).to be(false)
+      expect(File.read(@notes_path)).to eq("- Casa é onde Ele está\n")
+    end
+
+    it "refuses blank and oversized notes" do
+      expect(described_class.append("   ")).to be(false)
+      expect(described_class.append("x" * (BentoSelfNotes::MAX_NOTE_LENGTH + 1))).to be(false)
+      expect(File.exist?(@notes_path)).to be(false)
+    end
+
+    it "refuses new notes once the file cap is reached" do
+      File.write(@notes_path, "- #{'b' * (BentoSelfNotes::MAX_FILE_LENGTH - 2)}\n")
+
+      expect(described_class.append("nova crença")).to be(false)
+    end
+
+    it "appends several notes and reports how many persisted" do
+      expect(described_class.append_all([ "um", "um", "dois" ])).to eq(2)
+
+      expect(File.read(@notes_path)).to eq("- um\n- dois\n")
+    end
+  end
+end

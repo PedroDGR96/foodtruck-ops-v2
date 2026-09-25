@@ -1142,8 +1142,38 @@ export default class extends Controller {
       case "/olhar":
         this.captureEyesFrame()
         break
+      case "/memoria":
+        this.setMemoryMode(args[0])
+        break
       default:
         this.consoleLine(`comando desconhecido: ${command}`, "err")
+    }
+  }
+
+  // Memory-mode toggle: /memoria shows the current mode, /memoria static|living|hybrid switches it.
+  async setMemoryMode(mode) {
+    const csrf = document.querySelector('meta[name="csrf-token"]')?.content || ""
+    const controller = new (window.AbortController || AbortController)()
+    const timeout = setTimeout(() => controller.abort(), this.requestTimeoutMs || 120000)
+    try {
+      const isSet = mode !== undefined
+      const response = await fetch("/v1/chat/memory-mode", {
+        method: isSet ? "POST" : "GET",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: isSet ? JSON.stringify({ mode }) : undefined,
+        signal: controller.signal
+      })
+      const payload = await response.json().catch(() => null)
+      if (!response.ok) {
+        const message = payload?.error?.message || `HTTP ${response.status}`
+        if (!this.covert) this.consoleLine(`[memoria] ${message}`, "err")
+        return
+      }
+      if (!this.covert) this.consoleLine(`[memoria] modo atual: ${payload?.mode || "?"}`, "out")
+    } catch (_) {
+      if (!this.covert) this.consoleLine("[memoria] sem conexão", "err")
+    } finally {
+      clearTimeout(timeout)
     }
   }
 
