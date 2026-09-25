@@ -893,8 +893,8 @@ export default class extends Controller {
       return false
     }
     try {
-      const audio = new AudioConstructor(this.toneWavDataUrl())
-      audio.volume = this.soundMuted ? 0 : Math.max(this.soundVolume, 0.5)
+      const audio = new AudioConstructor(this.toneWavDataUrl(660, 1.2))
+      audio.volume = this.soundMuted ? 0 : Math.max(this.soundVolume, 0.8)
       audio.onended = () => {
         if (this.testToneElement === audio) this.testToneElement = null
         this.setAudioState("tone ended")
@@ -934,8 +934,8 @@ export default class extends Controller {
       oscillator.type = "sine"
       oscillator.frequency.value = 660
       gain.gain.setValueAtTime(0.0001, now)
-      gain.gain.exponentialRampToValueAtTime(Math.max(this.soundVolume, 0.0001), now + 0.02)
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24)
+      gain.gain.exponentialRampToValueAtTime(Math.max(this.soundVolume, 0.8), now + 0.02)
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.15)
       oscillator.connect(gain)
       gain.connect(ctx.destination)
       this.testToneOscillator = oscillator
@@ -946,7 +946,7 @@ export default class extends Controller {
         this.setAudioState("tone ended")
       }
       oscillator.start(now)
-      oscillator.stop(now + 0.25)
+      oscillator.stop(now + 1.2)
       this.setAudioState("tone started (web audio)")
       return true
     } catch (_) {
@@ -978,7 +978,7 @@ export default class extends Controller {
     write(36, "data")
     view.setUint32(40, sampleCount * 2, true)
     for (let index = 0; index < sampleCount; index += 1) {
-      const sample = Math.sin(2 * Math.PI * frequency * index / sampleRate) * Math.max(this.soundVolume, 0.001) * 32767
+      const sample = Math.sin(2 * Math.PI * frequency * index / sampleRate) * Math.max(this.soundVolume, 0.8) * 32767
       view.setInt16(44 + index * 2, sample, true)
     }
     let binary = ""

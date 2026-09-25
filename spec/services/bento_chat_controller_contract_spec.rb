@@ -132,7 +132,7 @@ RSpec.describe "Bento chat image upload contract" do
     expect(source).to include("if (!played)")
     expect(source).to include("HTMLAudio indisponível — tentando Web Audio")
     expect(source.scan("await this.playNativeTestTone()").length).to be >= 1
-    expect(source).to include("toneWavDataUrl()")
+    expect(source).to include("toneWavDataUrl(660, 1.2)")
     expect(source).to include("data:audio/wav;base64,")
     expect(source).to include("this.setAudioState(\"TTS local indisponível\")")
     expect(source).to include("if (!await this.unlock())")
