@@ -1,3 +1,6 @@
+require "json"
+require "net/http"
+
 # Port of the retired Python daemon's `_detect_lang`: picks the espeak-ng module
 # language for a reply by counting Portuguese/English function words and
 # accented characters. Mirrors the daemon's detector line-for-line in behavior.
@@ -22,6 +25,14 @@ module BentoTts
   # at either edge is removed (repetitively) before a token is counted.
   EDGE_PUNCTUATION = Regexp.escape(".,!?;:\"'()[]-*_").freeze
 
+  # Env names for the per-language neural TTS endpoints (host piper daemons).
+  # When unset, synthesis falls back to the in-container espeak-ng.
+  PT_URL_ENV = "TTS_PT_URL".freeze
+  EN_URL_ENV = "TTS_EN_URL".freeze
+
+  TTS_OPEN_TIMEOUT = 0.5
+  TTS_READ_TIMEOUT = 10
+
   module_function
 
   def detect_lang(text)
@@ -35,15 +46,45 @@ module BentoTts
     (pt > en || accents >= 2) ? "pt-BR" : "en-US"
   end
 
-  # Synthesize text to a WAV byte string via the container's espeak-ng using
-  # the same pt-BR/female3 voice the retired daemon used for host speakers.
-  # Dispatches to whatever ESPEAK_BIN points at (defaults to the system
-  # espeak-ng) so specs can stub a trivial renderer and a missing binary
-  # degrades to nil instead of raising.
+  # Synthesize text to a WAV byte string. Prefers the per-language neural TTS
+  # daemon when its URL is configured, and falls back to the container's
+  # espeak-ng on service absence or failure so replies are never silenced.
   def synthesize(text, speed: 160)
-    lang = detect_lang(text.to_s)
+    text = text.to_s
+    lang = detect_lang(text)
+    url = service_url(lang)
+    url ? synthesize_via_service(url, text) : espeak_synthesize(text, lang, speed)
+  rescue Timeout::Error, Errno::ECONNREFUSED, Errno::EHOSTUNREACH, SocketError
+    espeak_synthesize(text, lang, speed)
+  end
+
+  def service_url(lang)
+    url = ENV.fetch(lang == "pt-BR" ? PT_URL_ENV : EN_URL_ENV, "")
+    url.presence
+  end
+
+  # POST the plain text to the piper daemon; returns the raw WAV byte string.
+  def synthesize_via_service(url, text)
+    uri = URI(url)
+    request = Net::HTTP::Post.new(uri)
+    request["Content-Type"] = "application/json"
+    request.body = JSON.generate("text" => text)
+    response = Net::HTTP.start(uri.hostname, uri.port, open_timeout: TTS_OPEN_TIMEOUT, read_timeout: TTS_READ_TIMEOUT) do |http|
+      http.request(request)
+    end
+    return nil unless (200...300).cover?(response.code.to_i)
+
+    wav = response.body
+    wav.presence
+  end
+
+  # espeak-ng fallback (in-container), same pt-BR/female3 voice the retired
+  # daemon used for host speakers. Dispatches to whatever ESPEAK_BIN points at
+  # (defaults to the system espeak-ng) so specs can stub a trivial renderer and
+  # a missing binary degrades to nil instead of raising.
+  def espeak_synthesize(text, lang, speed)
     output = IO.popen(
-      [ espeak_bin, "-m", "-v", "#{lang}+f3", "-s", speed.to_s, "--stdout", text.to_s ],
+      [ espeak_bin, "-m", "-v", "#{lang}+f3", "-s", speed.to_s, "--stdout", text ],
       "rb", err: File::NULL
     ) { |io| io.read }
     output.nil? || output.empty? ? nil : output
