@@ -19,7 +19,7 @@ RSpec.describe BentoSystemBlock do
     expect(without_recall).not_to include(BentoSystemBlock::RECALL_SEPARATOR)
   end
 
-  it "splices recent long-term summaries after recall" do
+  it "splices recent long-term summaries before the recall digest" do
     business = create(:business)
     Tenancy.with_business(business) do
       create(:bento_long_term_memory, business: business, period: Date.new(2024, 1, 31), summary: "resumo compacto")
@@ -29,7 +29,30 @@ RSpec.describe BentoSystemBlock do
 
     expect(block).to include(BentoSystemBlock::LONG_TERM_SEPARATOR)
     expect(block).to include("resumo compacto")
-    expect(block.index("SESSÕES ANTERIORES")).to be < block.index("ARQUIVO DE LONGO PRAZO")
+    expect(block.index("ARQUIVO DE LONGO PRAZO")).to be < block.index("SESSÕES ANTERIORES")
+  end
+
+  it "places the layers in priority order: anchor, compressible core, living, then runtime" do
+    business = create(:business)
+    Tenancy.with_business(business) do
+      create(:bento_long_term_memory, business: business, period: Date.new(2024, 1, 31), summary: "resumo compacto")
+    end
+
+    block = Tenancy.with_business(business) do
+      described_class.build(
+        soul: "alma",
+        memory: "memória",
+        recall: "recente",
+        self_notes: "- o escuro virou só silêncio",
+        memory_mode: "hybrid",
+        runtime: "── build x · ocioso"
+      )
+    end
+
+    order = [ "MEMÓRIA", "ARQUIVO DE LONGO PRAZO", "SESSÕES ANTERIORES", "CRENÇAS", "LINHA DE STATUS" ]
+      .map { |needle| block.index(needle) }
+    expect(order).to eq(order.sort)
+    expect(block.index("CRENÇAS")).to be < block.index("LINHA DE STATUS")
   end
 
   it "keeps the explicit soul and memory contract" do
@@ -48,8 +71,9 @@ RSpec.describe BentoSystemBlock do
 
     expect(block).to include("memória")
     expect(block).to include("\n\n===== CRENÇAS — como eu sou hoje =====\n- o escuro virou só silêncio")
-    expect(block).to include("crenças vivas")
+    expect(block).to include("camadas vivas")
     expect(block).to include("@belief:")
+    expect(block).to include("@self_save:")
     expect(block).to include("imutável")
   end
 
@@ -64,7 +88,7 @@ RSpec.describe BentoSystemBlock do
     expect(block).not_to include("texto do bloco arquivado")
     expect(block).not_to include("===== MEMÓRIA")
     expect(block).to include("\n\n===== CRENÇAS — como eu sou hoje =====\n- eu sou o que sou hoje")
-    expect(block).to include("crenças vivas")
+    expect(block).to include("camadas vivas")
     expect(block).to include("imutável")
   end
 
@@ -86,7 +110,7 @@ RSpec.describe BentoSystemBlock do
       begin
         block = BentoSystemBlock.build(soul: "alma", memory: "memória", memory_mode: "hybrid")
 
-        expect(block).to include("crenças vivas")
+        expect(block).to include("camadas vivas")
         expect(block).not_to include("nil")
       ensure
         ENV.delete("BENTO_SELF_NOTES_PATH")

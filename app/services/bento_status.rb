@@ -28,6 +28,7 @@ class BentoStatus
   def summary(force: false)
     reach = probes(force: force)
     missing = reach.reject { |target| target[:up] }
+    self_notes = BentoSelfNotes.stats
     {
       "build" => BentoBuild::SHA,
       "business" => Current.business&.name.to_s,
@@ -36,6 +37,7 @@ class BentoStatus
       "up" => "#{reach.count { |target| target[:up] }}/#{reach.size}",
       "missing" => missing.map { |target| "#{target[:model]}@#{target[:host]}" },
       "pending" => pending_count,
+      "self_notes" => { "count" => self_notes[:count], "bytes" => self_notes[:bytes] },
       "stt" => stt_enabled?,
       "tts" => tts_enabled?,
       "now" => Time.current.utc.iso8601
@@ -45,11 +47,13 @@ class BentoStatus
   def line
     reach = probes
     pending = pending_count
+    self_notes = BentoSelfNotes.stats
     parts = [ "build #{BentoBuild::SHA}" ]
     parts << "upstream #{reach.count { |target| target[:up] }}/#{reach.size}"
     missing = reach.reject { |target| target[:up] }
     parts << "! fora #{missing.map { |target| target[:model] }.join(", ")}" if missing.any?
     parts << (pending.positive? ? "#{pending} na fila" : "ocioso")
+    parts << "crenças #{self_notes[:count]}" if self_notes[:count].positive?
     parts << "stt off" unless stt_enabled?
     parts << "tts off" unless tts_enabled?
     "── #{parts.join(" · ")}"

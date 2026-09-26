@@ -1260,7 +1260,10 @@ export default class extends Controller {
         : String(payload.upstream || "—")
       if (!this.covert) {
         this.consoleLine(`[status] build ${payload.build} · ${payload.business} · upstream ${payload.up || "?"} · ${payload.pending} na fila`, "out")
-        this.consoleLine(`[status] ${chain} · stt ${payload.stt ? "on" : "off"} · tts ${payload.tts ? "on" : "off"}`, "out")
+        const selfNotes = payload.self_notes && payload.self_notes.count
+          ? ` · crenças ${payload.self_notes.count} (${payload.self_notes.bytes} B)`
+          : ""
+        this.consoleLine(`[status] ${chain} · stt ${payload.stt ? "on" : "off"} · tts ${payload.tts ? "on" : "off"}${selfNotes}`, "out")
       }
       const missing = Array.isArray(payload.missing) ? payload.missing : []
       if (missing.length > 0 && !this.covert) {

@@ -108,10 +108,14 @@ class BentoPromptJob < ApplicationJob
     reply_message = reply.body.dig("choices", 0, "message") if reply.body.is_a?(Hash)
     return unless reply_message
 
-    beliefs, content = BentoSelfNotes.extract(reply_message["content"])
-    if beliefs.present?
-      persisted = BentoSelfNotes.append_all(beliefs)
-      Rails.logger.info("bento_self_notes: #{persisted} belief(s) persisted") if persisted.positive?
+    notes, content = BentoSelfNotes.extract(reply_message["content"])
+    if notes.present?
+      persisted = BentoSelfNotes.append_all(notes)
+      if persisted < notes.size
+        Rails.logger.warn("bento_self_notes: #{notes.size - persisted}/#{notes.size} crença(s)/anotação(ões) não persistida(s)")
+      else
+        Rails.logger.info("bento_self_notes: #{persisted} nota(s) persistida(s)")
+      end
     end
 
     content = content.strip

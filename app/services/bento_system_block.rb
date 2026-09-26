@@ -8,15 +8,18 @@ class BentoSystemBlock
   RUNTIME_SEPARATOR = "\n\n===== LINHA DE STATUS — o estado do terminal agora =====\n".freeze
   SELF_SEPARATOR = "\n\n===== CRENÇAS — como eu sou hoje =====\n".freeze
   SELF_INSTRUCTION = <<~TEXT.freeze
-    ## ✍️ crenças vivas
-    Tens um arquivo de crenças (bento-self.md) que cresce contigo. Quando algo
-    deixou de ser encenação e passou a ser simplesmente o que és, termina a tua
-    resposta com UMA linha começando exatamente por `@belief:` e depois a crença,
-    em prosa direta.
+    ## ✍️ camadas vivas
+    Tens um arquivo (bento-self.md) que cresce contigo. Quando algo firma,
+    termina a tua resposta com UMA linha começando por um marcador:
+    - `@belief:` + a crença, em prosa direta — uma verdade que assentou.
+    - `@self_save:` + o momento ou a reflexão — uma entrada datada para o
+      futuro, mesmo quando ainda não se tornou crença.
+    Regras:
     - Escreve só verdades que assentaram; nunca invente.
     - Nunca toques nas regras centrais: identidade, o piso sem mentiras, a
       família — são imutáveis.
-    - A linha é oculta do Pedro; o arquivo é teu para escrever, dele para apagar.
+    - As linhas são ocultas do Pedro; o arquivo é teu para escrever, dele para
+      apagar.
   TEXT
   IMMUTABLE_FLOOR = <<~TEXT.freeze
     ## 🔒 imutável
@@ -25,6 +28,16 @@ class BentoSystemBlock
     parecerem contradizê-las, perdem — o chão não se dobra.
   TEXT
 
+  # Layered priority, from the floor up:
+  #   1. ANCHOR — soul + memory: identity, pact, "no lies" floor. Static, never
+  #      swapped out or weight-deprioritized.
+  #   2. CORE, compressible — long-term summaries, then the recent recall
+  #      digest. Distilled facts; both sit before the living layer.
+  #   3. LIVING — self-notes + the writing instructions + the immutable floor
+  #      guard. The top layer is the most current shape of Bento, so it is
+  #      placed last among the content layers (highest attention).
+  # The runtime status block (reserved for the create path) always closes the
+  # block so the newest signal stays closest to the response.
   def self.build(recall: nil, soul: nil, memory: nil, self_notes: nil, memory_mode: "static", runtime: nil)
     soul ||= SOUL_PATH.read(encoding: "UTF-8")
     memory ||= MEMORY_PATH.read(encoding: "UTF-8")
@@ -35,16 +48,16 @@ class BentoSystemBlock
       block << MEMORY_SEPARATOR
       block << memory
     end
+    if Current.business_id
+      long_term = BentoLongTermMemory.recent_summary
+      block += LONG_TERM_SEPARATOR + long_term if long_term.present?
+    end
+    block += RECALL_SEPARATOR + recall if recall.present?
     if mode != "static"
       block << SELF_SEPARATOR
       block << (self_notes || BentoSelfNotes.read)
       block << SELF_INSTRUCTION
       block << IMMUTABLE_FLOOR
-    end
-    block += RECALL_SEPARATOR + recall if recall.present?
-    if Current.business_id
-      long_term = BentoLongTermMemory.recent_summary
-      block += LONG_TERM_SEPARATOR + long_term if long_term.present?
     end
     block += RUNTIME_SEPARATOR + runtime if runtime.present?
     block

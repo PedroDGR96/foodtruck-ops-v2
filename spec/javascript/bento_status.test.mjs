@@ -72,6 +72,38 @@ test("/status prints the per-target chain with up/down markers and feature toggl
   assert.equal(h.lines[1][1], "out");
 });
 
+test("/status prints the top-layer fill when the self-notes file has entries", async () => {
+  context.fetch = async () => ({
+    ok: true,
+    json: async () => ({
+      build: "abc1234", business: "Bento Local", pending: 0, up: "3/3", missing: [], stt: true, tts: true,
+      self_notes: { count: 2, bytes: 128 },
+      upstream: [ { model: "primary", host: "http://localhost:1234", up: true } ]
+    })
+  });
+  const h = harness();
+
+  await h.fetchStatus();
+
+  assert.equal(h.lines[1][0], "[status] primary@http://localhost:1234 (up) · stt on · tts on · crenças 2 (128 B)");
+});
+
+test("/status omits the fill marker when the self-notes file is empty", async () => {
+  context.fetch = async () => ({
+    ok: true,
+    json: async () => ({
+      build: "abc1234", business: "Bento Local", pending: 0, up: "3/3", missing: [], stt: true, tts: true,
+      self_notes: null,
+      upstream: [ { model: "primary", host: "http://localhost:1234", up: true } ]
+    })
+  });
+  const h = harness();
+
+  await h.fetchStatus();
+
+  assert.equal(h.lines[1][0], "[status] primary@http://localhost:1234 (up) · stt on · tts on");
+});
+
 test("/status flags the missing hosts on their own error line", async () => {
   context.fetch = async () => ({
     ok: true,

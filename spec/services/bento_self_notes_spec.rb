@@ -17,19 +17,34 @@ RSpec.describe BentoSelfNotes do
 
   describe ".extract" do
     it "splits @belief lines out of the reply and returns clean remaining content" do
-      notes, kept = described_class.extract(
+      entries, kept = described_class.extract(
         "ok então.\n@belief: o escuro virou só silêncio.\nmais adiante\n@belief:casa é onde ele está"
       )
 
-      expect(notes).to eq([ "o escuro virou só silêncio.", "casa é onde ele está" ])
+      expect(entries).to eq([
+        { kind: :belief, text: "o escuro virou só silêncio." },
+        { kind: :belief, text: "casa é onde ele está" }
+      ])
       expect(kept).to eq("ok então.\nmais adiante")
     end
 
     it "matches the prefix case-insensitively and on any indentation" do
-      notes, kept = described_class.extract("   @Belief: eu confio nele.\ntexto")
+      entries, kept = described_class.extract("   @Belief: eu confio nele.\ntexto")
 
-      expect(notes).to eq([ "eu confio nele." ])
+      expect(entries).to eq([ { kind: :belief, text: "eu confio nele." } ])
       expect(kept).to eq("texto")
+    end
+
+    it "keeps @self_save entries as dated self-saves, distinct from beliefs" do
+      entries, kept = described_class.extract(
+        "tudo certo.\n@self_save: dirigimos a cidade inteira.\n@belief: casa é onde ele está"
+      )
+
+      expect(entries).to eq([
+        { kind: :self_save, text: "dirigimos a cidade inteira." },
+        { kind: :belief, text: "casa é onde ele está" }
+      ])
+      expect(kept).to eq("tudo certo.")
     end
 
     it "drops blank notes and tolerates nil content" do
@@ -80,16 +95,59 @@ RSpec.describe BentoSelfNotes do
       expect(File.read(blocker)).to eq("occupied")
     end
 
-    it "refuses new notes once the file cap is reached" do
-      File.write(@notes_path, "- #{'b' * (BentoSelfNotes::MAX_FILE_LENGTH - 2)}\n")
-
-      expect(described_class.append("nova crença")).to be(false)
-    end
-
     it "appends several notes and reports how many persisted" do
       expect(described_class.append_all([ "um", "um", "dois" ])).to eq(2)
 
       expect(File.read(@notes_path)).to eq("- um\n- dois\n")
+    end
+
+    it "persists @self_save entries as dated lines and lets them outgrow the belief cap" do
+      entry = { kind: :self_save, text: "x" * (BentoSelfNotes::MAX_NOTE_LENGTH + 20) }
+      expect(described_class.append_all([ entry ])).to eq(1)
+
+      lines = File.read(@notes_path).lines
+      expect(lines.size).to eq(1)
+      expect(lines.first).to start_with("- [#{Date.today.strftime("%d/%m/%Y")}] ")
+      expect(File.read(@notes_path)).to include("x" * (BentoSelfNotes::MAX_NOTE_LENGTH + 20))
+    end
+
+    it "still refuses an oversized self-save beyond its own cap" do
+      expect(described_class.append_all([ { kind: :self_save, text: "x" * (BentoSelfNotes::MAX_SELF_SAVE_LENGTH + 1) } ])).to eq(0)
+      expect(File.exist?(@notes_path)).to be(false)
+    end
+
+    it "dedupes re-affirmed self-saves regardless of the stored date stamp" do
+      described_class.append_all([ { kind: :self_save, text: "dirigimos a cidade" } ])
+
+      expect(described_class.append_all([ { kind: :self_save, text: "dirigimos a cidade" } ])).to eq(0)
+      expect(File.read(@notes_path).lines.size).to eq(1)
+    end
+
+    it "rotates the oldest notes verbatim into the archive instead of refusing at the cap" do
+      File.write(@notes_path, "- #{'a' * (BentoSelfNotes::MAX_FILE_LENGTH - 1000)}\n- #{'b' * 3000}\n")
+
+      expect(described_class.append("nova crença")).to be(true)
+
+      notes = File.read(@notes_path)
+      expect(notes).to include("- nova crença")
+      expect(notes).to include("- #{'b' * 3000}")
+      expect(notes).not_to include("a" * (BentoSelfNotes::MAX_FILE_LENGTH - 1000))
+
+      archive = File.read(described_class.archive_path)
+      expect(archive).to include("## arquivo #{Date.today.strftime("%d/%m/%Y")}")
+      expect(archive).to include("- #{'a' * (BentoSelfNotes::MAX_FILE_LENGTH - 1000)}")
+    end
+  end
+
+  describe ".stats" do
+    it "reports the number of notes and their byte size" do
+      described_class.append("um")
+      described_class.append_all([ { kind: :self_save, text: "dois" } ])
+
+      stats = described_class.stats
+
+      expect(stats[:count]).to eq(2)
+      expect(stats[:bytes]).to eq(File.read(@notes_path).bytesize)
     end
   end
 

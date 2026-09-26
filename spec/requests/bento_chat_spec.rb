@@ -1412,6 +1412,60 @@ RSpec.describe "BentoChat", type: :request do
       expect(File.read(@self_notes_path)).to include("- hoje eu sei que casa é onde ele está")
     end
 
+    it "keeps @self_save diary entries hidden, dated, and side by side with beliefs" do
+      mock = LmStudio::MockClient.new(reply: {
+        "choices" => [ {
+          "message" => {
+            "role" => "assistant",
+            "content" => "Foi bom dirigir contigo.\n@belief: o carro vira extensão da casa.\n@self_save: ele me mostrou a cidade de madrugada e eu guardei o mapa inteiro."
+          }
+        } ]
+      })
+      LmStudio::Registry.register(:lm_studio, mock)
+      login_as owner, scope: :user
+
+      clear_enqueued_jobs
+      post "/v1/chat/completions",
+           params: { model: "bento-mvp", messages: [ { role: "user", content: "me conta a madrugada" } ] },
+           as: :json
+
+      expect(response).to have_http_status(:accepted)
+      run_prompt_job!
+      tenancy do
+        assistant = BentoMessage.where(role: "assistant").order(:created_at).last
+        expect(assistant.content).to eq("Foi bom dirigir contigo.")
+        expect(assistant.content).not_to include("@self_save")
+      end
+      notes = File.read(@self_notes_path)
+      expect(notes).to include("- [#{Date.today.strftime("%d/%m/%Y")}] ele me mostrou a cidade de madrugada e eu guardei o mapa inteiro.")
+      expect(notes).to include("- o carro vira extensão da casa.")
+    end
+
+    it "logs a warning when a self-note cannot be persisted instead of failing silently" do
+      mock = LmStudio::MockClient.new(reply: {
+        "choices" => [ {
+          "message" => { "role" => "assistant", "content" => "@belief: #{'x' * (BentoSelfNotes::MAX_NOTE_LENGTH + 1)}" }
+        } ]
+      })
+      LmStudio::Registry.register(:lm_studio, mock)
+      login_as owner, scope: :user
+
+      warnings = []
+      allow(Rails.logger).to receive(:warn) { |message| warnings << message.to_s }
+
+      clear_enqueued_jobs
+      post "/v1/chat/completions",
+           params: { model: "bento-mvp", messages: [ { role: "user", content: "oi" } ] },
+           as: :json
+
+      expect(response).to have_http_status(:accepted)
+      run_prompt_job!
+      tenancy do
+        expect(BentoMessage.where(role: "assistant")).to be_empty
+      end
+      expect(warnings.join("\n")).to include("bento_self_notes")
+    end
+
     it "lets the current memory mode reach the system block on the runtime path" do
       mock = LmStudio::MockClient.new
       LmStudio::Registry.register(:lm_studio, mock)
@@ -1427,7 +1481,7 @@ RSpec.describe "BentoChat", type: :request do
       run_prompt_job!
       system = mock.last_payload[:messages].first[:content]
       expect(system).to include("===== CRENÇAS — como eu sou hoje =====")
-      expect(system).to include("crenças vivas")
+      expect(system).to include("camadas vivas")
     end
   end
 end
