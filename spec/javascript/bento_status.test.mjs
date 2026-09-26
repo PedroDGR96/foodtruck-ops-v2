@@ -37,33 +37,59 @@ function harness(overrides = {}) {
   return h;
 }
 
-test("/status prints build, business and pending count from the endpoint", async () => {
-  context.fetch = async () => ({
-    ok: true,
-    json: async () => ({ build: "abc1234", business: "Bento Local", pending: 2, upstream: [] })
-  });
-  const h = harness();
-
-  await h.fetchStatus();
-
-  assert.match(h.lines[0][0], /build abc1234 · Bento Local · 2 na fila/);
-  assert.equal(h.lines[0][1], "out");
-});
-
-test("/status prints the comma-joined upstream spare chain", async () => {
+test("/status prints build, business, upstream health and pending count", async () => {
   context.fetch = async () => ({
     ok: true,
     json: async () => ({
-      build: "abc1234", business: "Bento Local", pending: 0,
-      upstream: [ "qwen3.8-9b-distill-uncensored-heretic", "qwen3.8-9b-heretic-uncensored-nvfp4" ]
+      build: "abc1234", business: "Bento Local", pending: 2, up: "3/3", missing: [], stt: true, tts: true,
+      upstream: [ { model: "primary", host: "http://localhost:1234", up: true } ]
     })
   });
   const h = harness();
 
   await h.fetchStatus();
 
-  assert.equal(h.lines[1][0], "[status] upstream qwen3.8-9b-distill-uncensored-heretic, qwen3.8-9b-heretic-uncensored-nvfp4");
+  assert.match(h.lines[0][0], /build abc1234 · Bento Local · upstream 3\/3 · 2 na fila/);
+  assert.equal(h.lines[0][1], "out");
+});
+
+test("/status prints the per-target chain with up/down markers and feature toggles", async () => {
+  context.fetch = async () => ({
+    ok: true,
+    json: async () => ({
+      build: "abc1234", business: "Bento Local", pending: 0, up: "1/3", missing: [], stt: true, tts: false,
+      upstream: [
+        { model: "primary", host: "http://localhost:1234", up: true },
+        { model: "qwen3.8-9b-distill-uncensored-heretic", host: "http://192.168.0.245:1234", up: false }
+      ]
+    })
+  });
+  const h = harness();
+
+  await h.fetchStatus();
+
+  assert.equal(h.lines[1][0], "[status] primary@http://localhost:1234 (up), qwen3.8-9b-distill-uncensored-heretic@http://192.168.0.245:1234 (down) · stt on · tts off");
   assert.equal(h.lines[1][1], "out");
+});
+
+test("/status flags the missing hosts on their own error line", async () => {
+  context.fetch = async () => ({
+    ok: true,
+    json: async () => ({
+      build: "abc1234", business: "Bento Local", pending: 0, up: "1/2", stt: true, tts: true,
+      missing: [ "qwen3.8-9b-distill-uncensored-heretic@http://192.168.0.245:1234" ],
+      upstream: [
+        { model: "primary", host: "http://localhost:1234", up: true },
+        { model: "qwen3.8-9b-distill-uncensored-heretic", host: "http://192.168.0.245:1234", up: false }
+      ]
+    })
+  });
+  const h = harness();
+
+  await h.fetchStatus();
+
+  assert.deepEqual(h.lines[h.lines.length - 1],
+    [ "[status] fora: qwen3.8-9b-distill-uncensored-heretic@http://192.168.0.245:1234", "err" ]);
 });
 
 test("/status reports an HTTP failure instead of printing a made-up status", async () => {

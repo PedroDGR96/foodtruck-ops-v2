@@ -913,7 +913,7 @@ RSpec.describe "BentoChat", type: :request do
       expect(response).to redirect_to(new_user_session_path)
     end
 
-    it "reports the build, business, upstream chain and pending prompt count" do
+    it "reports build, business, upstream reachability and pending count" do
       fallback_env do
       tenancy do
         create(:bento_message, business: business, role: "user", user_id: owner.id,
@@ -928,8 +928,12 @@ RSpec.describe "BentoChat", type: :request do
       expect(payload["build"]).to be_present
       expect(payload["business"]).to eq(business.name)
       expect(payload["pending"]).to eq(1)
-      expect(payload["upstream"]).to include("qwen3.8-9b-distill-uncensored-heretic")
-      expect(payload["now"]).to be_present
+      expect(payload["up"]).to eq("3/3")
+      expect(payload["missing"]).to eq([])
+      distill = payload["upstream"].find { |target| target["model"] == "qwen3.8-9b-distill-uncensored-heretic" }
+      expect(distill).not_to be_nil
+      expect(distill["up"]).to be(true)
+      expect(payload).to include("stt", "tts", "now")
       end
     end
 
@@ -948,6 +952,7 @@ RSpec.describe "BentoChat", type: :request do
     end
 
     it "renders the status line into the console bar" do
+      stub_const("BentoBuild::SHA", "abc1234")
       fallback_env do
       tenancy do
         create(:bento_message, business: business, role: "user", user_id: owner.id,
@@ -957,7 +962,8 @@ RSpec.describe "BentoChat", type: :request do
 
       get "/"
 
-      expect(response.body).to match(%r{<span class="st">── build [a-z0-9]+ · spares 2 · 1 na fila</span>})
+      expect(response.body)
+        .to match(%r{<span class="st">── build abc1234 · upstream 3/3 · 1 na fila( · (?:stt off|tts off))*</span>})
       end
     end
   end

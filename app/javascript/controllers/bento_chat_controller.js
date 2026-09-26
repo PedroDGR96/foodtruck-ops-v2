@@ -1255,10 +1255,16 @@ export default class extends Controller {
         if (!this.covert) this.consoleLine(`[status] HTTP ${response.status}`, "err")
         return
       }
-      const spares = Array.isArray(payload.upstream) ? payload.upstream.join(", ") : String(payload.upstream || "—")
+      const chain = Array.isArray(payload.upstream)
+        ? payload.upstream.map((u) => `${u.model}@${u.host} (${u.up ? "up" : "down"})`).join(", ")
+        : String(payload.upstream || "—")
       if (!this.covert) {
-        this.consoleLine(`[status] build ${payload.build} · ${payload.business} · ${payload.pending} na fila`, "out")
-        this.consoleLine(`[status] upstream ${spares}`, "out")
+        this.consoleLine(`[status] build ${payload.build} · ${payload.business} · upstream ${payload.up || "?"} · ${payload.pending} na fila`, "out")
+        this.consoleLine(`[status] ${chain} · stt ${payload.stt ? "on" : "off"} · tts ${payload.tts ? "on" : "off"}`, "out")
+      }
+      const missing = Array.isArray(payload.missing) ? payload.missing : []
+      if (missing.length > 0 && !this.covert) {
+        this.consoleLine(`[status] fora: ${missing.join(", ")}`, "err")
       }
     } catch (_) {
       if (!this.covert) this.consoleLine("[status] sem conexão", "err")

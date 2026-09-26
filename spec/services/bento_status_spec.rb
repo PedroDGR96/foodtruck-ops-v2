@@ -1,0 +1,146 @@
+require "rails_helper"
+require "net/http"
+
+RSpec.describe BentoStatus do
+  let(:business) { create(:business) }
+
+  before { described_class.reset_probes! }
+  after { described_class.reset_probes! }
+
+  # Pin the spare chain to its default (primary + 2 spares) so probe targets
+  # are deterministic regardless of what the CI environment injects.
+  around do |example|
+    previous = ENV["BENTO_FALLBACK_MODELS"]
+    ENV["BENTO_FALLBACK_MODELS"] = LmStudio::FallbackClient::DEFAULT_FALLBACK_MODELS
+    example.run
+  ensure
+    previous.nil? ? ENV.delete("BENTO_FALLBACK_MODELS") : ENV["BENTO_FALLBACK_MODELS"] = previous
+  end
+
+  def prober_for(results)
+    ->(host) { results.fetch(host, true) }
+  end
+
+  def status_with(results = {})
+    described_class.new(prober: prober_for(results))
+  end
+
+  describe "#line" do
+    it "reports build, upstream reachability and an idle terminal without off-markers" do
+      stub_const("BentoBuild::SHA", "abc1234")
+      allow(SpeechToText::Registry).to receive(:enabled?).and_return(true)
+      status = status_with({ "http://localhost:1234" => true })
+
+      line = Tenancy.with_business(business) { status.line }
+
+      expect(line).to eq("── build abc1234 · upstream 3/3 · ocioso")
+    end
+
+    it "lists the queue when prompts are pending" do
+      allow(SpeechToText::Registry).to receive(:enabled?).and_return(true)
+      Tenancy.with_business(business) do
+        create(:bento_message, business: business, role: "user", user_id: nil,
+                               content: "aguardando…", generation_status: "queued")
+      end
+      status = status_with({ "http://localhost:1234" => true })
+
+      line = Tenancy.with_business(business) { status.line }
+
+      expect(line).to include("1 na fila")
+    end
+
+    it "flags a missing spare on the line" do
+      allow(SpeechToText::Registry).to receive(:enabled?).and_return(true)
+      status = status_with({
+        "http://localhost:1234" => true,
+        "http://192.168.0.85:1234" => false
+      })
+
+      line = Tenancy.with_business(business) { status.line }
+
+      expect(line).to include("upstream 2/3")
+      expect(line).to include("! fora qwen3.8-9b-heretic-uncensored-nvfp4")
+    end
+
+    it "marks stt and tts as off when either feature is disabled" do
+      allow(SpeechToText::Registry).to receive(:enabled?).and_return(false)
+      muted = create(:business, settings: { "bento" => { "ui" => { "speech" => false } } })
+      status = status_with({ "http://localhost:1234" => true })
+
+      line = Tenancy.with_business(muted) { status.line }
+
+      expect(line).to include("stt off")
+      expect(line).to include("tts off")
+    end
+  end
+
+  describe "#summary" do
+    it "exposes machine-readable facts including reachability and missing hosts" do
+      stub_const("BentoBuild::SHA", "abc1234")
+      allow(SpeechToText::Registry).to receive(:enabled?).and_return(true)
+      status = status_with({
+        "http://localhost:1234" => true,
+        "http://192.168.0.85:1234" => false
+      })
+
+      payload = Tenancy.with_business(business) { status.summary }
+
+      expect(payload["build"]).to eq("abc1234")
+      expect(payload["business"]).to eq(business.name)
+      expect(payload["up"]).to eq("2/3")
+      expect(payload["missing"]).to eq([ "qwen3.8-9b-heretic-uncensored-nvfp4@http://192.168.0.85:1234" ])
+      expect(payload["stt"]).to be(true)
+      expect(payload["tts"]).to be(true)
+      expect(payload["now"]).to be_present
+      hosts = payload["upstream"].then { |chain| chain.map { |t| t[:host] } }
+      expect(payload["upstream"].map { |t| t[:host] }).to all(be_present)
+      expect(hosts).to include("http://192.168.0.245:1234", "http://192.168.0.85:1234")
+      expect(payload["upstream"].map { |t| t[:model] }).to include("primary")
+    end
+
+    it "caches probes within the TTL and re-probes on force" do
+      calls = 0
+      prober = ->(host) { calls += 1; true }
+      status = described_class.new(prober: prober)
+      Tenancy.with_business(business) do
+        status.summary
+        status.summary
+        expect(calls).to eq(3)
+        status.summary(force: true)
+        expect(calls).to eq(6)
+      end
+    end
+  end
+
+  describe "#reachable?" do
+    it "returns true when the host answers /v1/models" do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+      allow(http).to receive(:request).and_return(Net::HTTPOK.new("1.1", "200", "OK"))
+
+      expect(described_class.new.reachable?("http://localhost:1234")).to be(true)
+    end
+
+    it "returns false on a non-success response" do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+      allow(http).to receive(:request).and_return(Net::HTTPBadGateway.new("1.1", "502", "Bad Gateway"))
+
+      expect(described_class.new.reachable?("http://localhost:1234")).to be(false)
+    end
+
+    it "returns false when the host refuses the connection" do
+      http = instance_double(Net::HTTP)
+      allow(Net::HTTP).to receive(:new).and_return(http)
+      allow(http).to receive(:open_timeout=)
+      allow(http).to receive(:read_timeout=)
+      allow(http).to receive(:request).and_raise(Errno::ECONNREFUSED)
+
+      expect(described_class.new.reachable?("http://localhost:1234")).to be(false)
+    end
+  end
+end
