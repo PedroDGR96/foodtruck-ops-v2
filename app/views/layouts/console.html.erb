@@ -12,7 +12,7 @@
   <body data-controller="bento-chat">
     <div id="bar" aria-hidden="true">
       <span class="t"><%= @hostname %></span><span>~</span><span><%= @session %></span>
-      <span class="st">── bootstrap ok</span>
+      <span class="st"><%= @status_line.presence || "── bootstrap ok" %></span>
     </div>
 
     <div id="log" data-bento-chat-target="log" aria-live="polite">
