@@ -123,7 +123,7 @@ RSpec.describe BentoStatus do
       end
     end
 
-    it "exposes the top-layer fill in the summary and on the line" do
+    it "exposes the top-layer fill and cap pressure in the summary and on the line" do
       stub_const("BentoBuild::SHA", "abc1234")
       allow(SpeechToText::Registry).to receive(:enabled?).and_return(true)
       File.write(ENV["BENTO_SELF_NOTES_PATH"],
@@ -131,12 +131,20 @@ RSpec.describe BentoStatus do
       status = status_with({ "http://localhost:1234" => true })
 
       payload = Tenancy.with_business(business) { status.summary }
+      bytes = File.read(ENV["BENTO_SELF_NOTES_PATH"]).bytesize
+      self_notes = payload["self_notes"]
 
-      expect(payload["self_notes"]).to eq({ "count" => 2, "bytes" => File.read(ENV["BENTO_SELF_NOTES_PATH"]).bytesize })
+      expect(self_notes["count"]).to eq(2)
+      expect(self_notes["bytes"]).to eq(bytes)
+      expect(self_notes["cap_bytes"]).to eq(BentoSelfNotes::MAX_FILE_LENGTH)
+      expect(self_notes["usage_pct"]).to eq(((bytes.to_f / BentoSelfNotes::MAX_FILE_LENGTH) * 100).round(1))
+      expect(self_notes["archive_bytes"]).to eq(0)
+      expect(self_notes["archive_lines"]).to eq(0)
 
       line = Tenancy.with_business(business) { status.line }
 
-      expect(line).to include("crenças 2")
+      expect(line).to include("crenças 2 (")
+      expect(line).to include("% do cap)")
     end
   end
 

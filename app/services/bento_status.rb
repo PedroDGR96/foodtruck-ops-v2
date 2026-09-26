@@ -37,7 +37,14 @@ class BentoStatus
       "up" => "#{reach.count { |target| target[:up] }}/#{reach.size}",
       "missing" => missing.map { |target| "#{target[:model]}@#{target[:host]}" },
       "pending" => pending_count,
-      "self_notes" => { "count" => self_notes[:count], "bytes" => self_notes[:bytes] },
+      "self_notes" => {
+        "count" => self_notes[:count],
+        "bytes" => self_notes[:bytes],
+        "cap_bytes" => self_notes[:cap_bytes],
+        "usage_pct" => self_notes[:usage_pct],
+        "archive_bytes" => self_notes[:archive_bytes],
+        "archive_lines" => self_notes[:archive_lines]
+      },
       "stt" => stt_enabled?,
       "tts" => tts_enabled?,
       "now" => Time.current.utc.iso8601
@@ -53,7 +60,7 @@ class BentoStatus
     missing = reach.reject { |target| target[:up] }
     parts << "! fora #{missing.map { |target| target[:model] }.join(", ")}" if missing.any?
     parts << (pending.positive? ? "#{pending} na fila" : "ocioso")
-    parts << "crenças #{self_notes[:count]}" if self_notes[:count].positive?
+    parts << "crenças #{self_notes[:count]} (#{self_notes[:usage_pct]}% do cap)" if self_notes[:count].positive?
     parts << "stt off" unless stt_enabled?
     parts << "tts off" unless tts_enabled?
     "── #{parts.join(" · ")}"

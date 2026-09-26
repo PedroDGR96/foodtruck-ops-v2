@@ -108,17 +108,34 @@ class BentoPromptJob < ApplicationJob
     reply_message = reply.body.dig("choices", 0, "message") if reply.body.is_a?(Hash)
     return unless reply_message
 
-    notes, content = BentoSelfNotes.extract(reply_message["content"])
-    if notes.present?
-      persisted = BentoSelfNotes.append_all(notes)
-      if persisted < notes.size
-        Rails.logger.warn("bento_self_notes: #{notes.size - persisted}/#{notes.size} crença(s)/anotação(ões) não persistida(s)")
-      else
-        Rails.logger.info("bento_self_notes: #{persisted} nota(s) persistida(s)")
+    if user_message.user&.read_only?
+      # Read-only session: the account can see every memory (recall, status,
+      # self-notes) through the system block, but nothing it says may write to
+      # Bento's notes. Markers are still stripped from the visible reply; the
+      # skip is named in the log, never silent.
+      parsed_notes = BentoSelfNotes.extract(reply_message["content"])
+      Rails.logger.info(
+        "bento_self_notes: sessão somente-leitura — #{parsed_notes[:entries].size} marcador(es) não gravado(s)"
+      )
+      content = parsed_notes[:kept].strip
+    else
+      parsed_notes = BentoSelfNotes.extract(reply_message["content"])
+      if parsed_notes[:rejected].any?
+        Rails.logger.warn(
+          "bento_self_notes: #{parsed_notes[:rejected].size} marcador(es) sem texto ignorado(s): " \
+          "#{parsed_notes[:rejected].map { |r| "#{r[:kind]}:#{r[:reason]}" }.join(", ")}"
+        )
       end
-    end
+      if parsed_notes[:entries].present?
+        batch = BentoSelfNotes.append_all(parsed_notes[:entries])
+        # The full truth of the batch — counts, each rejection's reason, and any
+        # rotation that moved old lines out of the top layer — goes to the log.
+        # Drops are never a silent count; they are named.
+        batch.success? ? Rails.logger.info(batch.message) : Rails.logger.warn(batch.message)
+      end
 
-    content = content.strip
+      content = parsed_notes[:kept].strip
+    end
     return if content.blank?
 
     BentoMessage.create!(

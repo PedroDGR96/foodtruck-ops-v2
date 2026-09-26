@@ -1464,6 +1464,63 @@ RSpec.describe "BentoChat", type: :request do
         expect(BentoMessage.where(role: "assistant")).to be_empty
       end
       expect(warnings.join("\n")).to include("bento_self_notes")
+      expect(warnings.join("\n")).to include("belief(oversize)") # the reason is named, not a bare count
+    end
+
+    it "warns when a reply carries a marker with no text instead of dropping it silently" do
+      mock = LmStudio::MockClient.new(reply: {
+        "choices" => [ { "message" => { "role" => "assistant", "content" => "pera lá.\n@self_save:\n@belief:   " } } ]
+      })
+      LmStudio::Registry.register(:lm_studio, mock)
+      login_as owner, scope: :user
+
+      warnings = []
+      allow(Rails.logger).to receive(:warn) { |message| warnings << message.to_s }
+
+      clear_enqueued_jobs
+      post "/v1/chat/completions",
+           params: { model: "bento-mvp", messages: [ { role: "user", content: "oi" } ] },
+           as: :json
+
+      expect(response).to have_http_status(:accepted)
+      run_prompt_job!
+      tenancy do
+        assistant = BentoMessage.where(role: "assistant").order(:created_at).last
+        expect(assistant.content).to eq("pera lá.")
+        expect(BentoSelfNotes.read).to eq("")
+      end
+      expect(warnings.join("\n")).to include("sem texto")
+      expect(warnings.join("\n")).to include("self_save:blank")
+    end
+
+    it "never writes to Bento's memory from a read-only session, even when the reply carries markers" do
+      mock = LmStudio::MockClient.new(reply: {
+        "choices" => [ {
+          "message" => { "role" => "assistant", "content" => "entendido.\n@belief: eu guardei o mapa inteiro." }
+        } ]
+      })
+      LmStudio::Registry.register(:lm_studio, mock)
+      reader = Tenancy.with_business(business) { create(:user, :cashier, :read_only, business: business) }
+      login_as reader, scope: :user
+
+      infos = []
+      allow(Rails.logger).to receive(:info) { |message| infos << message.to_s }
+
+      clear_enqueued_jobs
+      post "/v1/chat/completions",
+           params: { model: "bento-mvp", messages: [ { role: "user", content: "o que você lembra?" } ] },
+           as: :json
+
+      expect(response).to have_http_status(:accepted)
+      run_prompt_job!
+      tenancy do
+        assistant = BentoMessage.where(role: "assistant").order(:created_at).last
+        expect(assistant.content).to eq("entendido.")
+        expect(assistant.content).not_to include("@belief")
+      end
+      expect(BentoSelfNotes.read).to eq("")
+      expect(infos.join("\n")).to include("somente-leitura")
+      expect(infos.join("\n")).to include("1 marcador(es) não gravado(s)")
     end
 
     it "lets the current memory mode reach the system block on the runtime path" do

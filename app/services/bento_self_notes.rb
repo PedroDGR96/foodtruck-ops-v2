@@ -6,6 +6,69 @@ class BentoSelfNotes
   SELF_SAVE_PREFIX = "@self_save"
   MARKER_PATTERN = /\A(?:@belief|@self_save):/i
 
+  # What a single write truly did. A rejected note carries its reason; a
+  # persisted note carries any rotation it forced (truth about the file being
+  # reshuffled under the cap, never hidden inside a bare true).
+  WriteResult = Struct.new(:kind, :text, :status, :reason, :rotated, keyword_init: true) do
+    def persisted?
+      status == :persisted
+    end
+
+    def rejected?
+      status == :rejected
+    end
+
+    def message
+      return "nota #{kind} gravada" if persisted?
+
+      "nota #{kind} recusada (#{reason})"
+    end
+  end
+
+  # The truth of a rotation: how many oldest lines left the top layer for the
+  # archive, at what byte cost, and whether either side of the move failed.
+  # `rolled_back` means the top layer kept its original content and the note
+  # was refused rather than written over a broken state.
+  Rotation = Struct.new(:moved, :before_bytes, :after_bytes, :archive_written, :rolled_back, keyword_init: true) do
+    def applied?
+      archive_written && !rolled_back
+    end
+
+    def message
+      base = "#{moved} linha(s) antiga(s) movida(s) para o arquivo (#{before_bytes} -> #{after_bytes} B)"
+      return base if applied?
+
+      archive_written ? "#{base}; topo restaurado, nota recusada" : "#{moved} linha(s) recusada(s) no arquivo; topo intacto, nota recusada"
+    end
+  end
+
+  # Aggregate truth of a batch, with each rejected note and its own reason.
+  Batch = Struct.new(:accepted, :rejected, keyword_init: true) do
+    def persisted
+      accepted.size
+    end
+
+    def dropped
+      rejected.size
+    end
+
+    def success?
+      rejected.empty?
+    end
+
+    def rotations
+      accepted.filter_map(&:rotated)
+    end
+
+    def message
+      total = persisted + dropped
+      parts = [ "bento_self_notes: #{persisted}/#{total} nota(s) persistida(s)" ]
+      parts << "#{dropped} recusada(s): #{rejected.map { |r| "#{r.kind}(#{r.reason})" }.join(", ")}" if dropped.positive?
+      parts << "#{rotations.sum(&:moved)} linha(s) antiga(s) movida(s) para o arquivo" if rotations.any?
+      parts.join("; ")
+    end
+  end
+
   class << self
     def path
       return ENV["BENTO_SELF_NOTES_PATH"] if ENV["BENTO_SELF_NOTES_PATH"].present?
@@ -27,43 +90,56 @@ class BentoSelfNotes
       ""
     end
 
-    # Splits @belief / @self_save lines out of a reply. Beliefs are the living
-    # truths that settled in; self-saves are dated, diary-like entries Bento
-    # keeps on its own schedule. Both write only into the top layer and are
-    # hidden from the chat surface. Returns (entries, remaining content) where
-    # entries are { kind: :belief | :self_save, text: } hashes.
+    # Splits @belief / @self_save lines out of a reply. Every marked line is
+    # accounted for: real notes come back in :entries; marked lines that carry
+    # no text come back in :rejected (with the reason) instead of vanishing.
+    # Returns { entries:, kept:, rejected: }.
     def extract(content)
-      notes, kept = Array(content.to_s.split("\n")).partition { |line| line.strip.match?(MARKER_PATTERN) }
-      entries = notes.filter_map do |line|
+      raw_lines = Array(content.to_s.split("\n"))
+      notes, kept = raw_lines.partition { |line| line.strip.match?(MARKER_PATTERN) }
+      entries = []
+      rejected = []
+      notes.each do |line|
         stripped = line.strip
         text = stripped.sub(/\A#{MARKER_PATTERN}\s*/, "")
-        next if text.blank?
-
-        { kind: stripped.match?(/\A@self_save:/i) ? :self_save : :belief, text: text }
+        pair = { kind: stripped.match?(/\A@self_save:/i) ? :self_save : :belief }
+        if text.blank?
+          rejected << pair.merge(text: "", reason: :blank)
+        else
+          entries << pair.merge(text: text)
+        end
       end
-      [ entries, kept.join("\n") ]
+      { entries: entries, kept: kept.join("\n"), rejected: rejected }
     end
 
     def append_all(entries)
-      persisted = 0
+      accepted = []
+      rejected = []
       Array(entries).each do |entry|
-        if entry.is_a?(Hash)
-          persisted += 1 if append_entry(entry[:kind] || :belief, entry[:text])
-        else
-          persisted += 1 if append(entry)
-        end
+        result = entry.is_a?(Hash) ? append_entry(entry[:kind] || :belief, entry[:text]) : append_entry(:belief, entry)
+        result.persisted? ? accepted << result : rejected << result
       end
-      persisted
+      Batch.new(accepted: accepted, rejected: rejected)
     end
 
     def append(note)
-      append_entry(:belief, note)
+      note.is_a?(Hash) ? append_entry(note[:kind] || :belief, note[:text]) : append_entry(:belief, note)
     end
 
-    # Health snapshot for the status line: how full the top layer is.
+    # Health snapshot for the status line: how full the top layer is, and what
+    # the archive really holds. Same :count/:bytes contract as always, plus the
+    # pressure view Bento needs to know before the cap bites.
     def stats
       content = read
-      { count: content.lines.count { |line| line.match?(/\A\s*-\s+/) }, bytes: content.bytesize }
+      archive = File.exist?(archive_path) ? File.read(archive_path, encoding: "UTF-8") : ""
+      {
+        count: content.lines.count { |line| line.match?(/\A\s*-\s+/) },
+        bytes: content.bytesize,
+        cap_bytes: MAX_FILE_LENGTH,
+        usage_pct: content.empty? ? 0.0 : ((content.bytesize.to_f / MAX_FILE_LENGTH) * 100).round(1),
+        archive_bytes: archive.bytesize,
+        archive_lines: archive.lines.count { |line| line.match?(/\A- /) }
+      }
     end
 
     private
@@ -71,20 +147,41 @@ class BentoSelfNotes
     # Beliefs and self-saves are plain prose; anything that looks like a
     # markdown structural line (# headers, = underlines, --- rules) is rejected
     # so the growing top layer can never impersonate the immutable core blocks.
+    # The return value is always a WriteResult — the reason is never swallowed.
     def append_entry(kind, note)
-      note = note.to_s.strip
-      max_length = kind == :self_save ? MAX_SELF_SAVE_LENGTH : MAX_NOTE_LENGTH
-      return false if note.blank? || note.length > max_length || note.match?(/\A(?:#|=|---)/)
+      kind = kind.to_sym == :self_save ? :self_save : :belief
+      text = note.to_s.strip
+      result = WriteResult.new(kind: kind, text: text, status: :rejected)
 
-      notes = read
-      return false if notes.split("\n").any? { |line| stable_text(line) == note.downcase }
-      return false unless make_room_for(notes, rendered_line(kind, note))
+      if text.blank?
+        return result.dup.tap { |r| r.reason = :blank }
+      end
+      if text.length > (kind == :self_save ? MAX_SELF_SAVE_LENGTH : MAX_NOTE_LENGTH)
+        return result.dup.tap { |r| r.reason = :oversize }
+      end
+      if text.match?(/\A(?:#|=|---)/)
+        return result.dup.tap { |r| r.reason = :structural }
+      end
 
-      FileUtils.mkdir_p(File.dirname(path))
-      File.open(path, "a", encoding: "UTF-8") { |file| file.puts(rendered_line(kind, note)) }
-      true
-    rescue SystemCallError
-      false
+      current = read
+      if current.split("\n").any? { |line| stable_text(line) == text.downcase }
+        return result.dup.tap { |r| r.reason = :duplicate }
+      end
+
+      rendered = rendered_line(kind, text)
+      rotation = make_room_for(current, rendered)
+      if rotation && !rotation.applied?
+        return WriteResult.new(kind: kind, text: text, status: :rejected, reason: :rotation_failed, rotated: rotation)
+      end
+
+      begin
+        FileUtils.mkdir_p(File.dirname(path))
+        atomic_append(path, rendered)
+      rescue SystemCallError
+        return WriteResult.new(kind: kind, text: text, status: :rejected, reason: :unwritable, rotated: rotation)
+      end
+
+      WriteResult.new(kind: kind, text: text, status: :persisted, rotated: rotation)
     end
 
     def rendered_line(kind, note)
@@ -101,10 +198,13 @@ class BentoSelfNotes
     # Keeps the file under MAX_FILE_LENGTH. When the newest notes plus the
     # incoming line still overrun the cap, the oldest lines are moved *verbatim*
     # into the archive instead of being silently refused or rewritten — the top
-    # layer grows by observation, never by redaction.
+    # layer grows by observation, never by redaction. Returns nil when no room
+    # is needed, else a Rotation that tells the truth about every side of the
+    # move. All writes are atomic (temp file + rename), so a failure never
+    # leaves the file truncated or duplicated.
     def make_room_for(notes, rendered)
       incoming = rendered.bytesize + 1
-      return true if notes.bytesize + incoming <= MAX_FILE_LENGTH
+      return nil if notes.bytesize + incoming <= MAX_FILE_LENGTH
 
       lines = notes.split("\n")
       kept = []
@@ -116,17 +216,43 @@ class BentoSelfNotes
         kept.unshift(line)
         size += bytes
       end
-      dropped = lines[0, lines.size - kept.size]
-      return true if dropped.empty?
+      moved = lines[0, lines.size - kept.size]
+      before = notes.bytesize
+      return nil if moved.empty?
 
-      FileUtils.mkdir_p(File.dirname(path))
-      File.open(archive_path, "a", encoding: "UTF-8") do |file|
-        file.puts("")
-        file.puts("## arquivo #{Date.today.strftime("%d/%m/%Y")}")
-        dropped.each { |line| file.puts(line) }
+      archive_added = [ "", "## arquivo #{Date.today.strftime("%d/%m/%Y")}", *moved ].join("\n")
+      begin
+        FileUtils.mkdir_p(File.dirname(archive_path))
+        atomic_append(archive_path, archive_added)
+      rescue SystemCallError
+        return Rotation.new(moved: moved.size, before_bytes: before, after_bytes: before, archive_written: false, rolled_back: true)
       end
-      File.open(path, "w", encoding: "UTF-8") { |file| kept.each { |line| file.puts(line) } }
-      true
+
+      top_bytes = kept.empty? ? 0 : kept.sum { |line| line.bytesize + 1 }
+      after = top_bytes + incoming
+      begin
+        atomic_write(path, kept.empty? ? "" : "#{kept.join("\n")}\n")
+      rescue SystemCallError
+        return Rotation.new(moved: moved.size, before_bytes: before, after_bytes: after, archive_written: true, rolled_back: true)
+      end
+      Rotation.new(moved: moved.size, before_bytes: before, after_bytes: after, archive_written: true, rolled_back: false)
+    end
+
+    # Writes by temp file + rename so the destination is never observed
+    # truncated or half-written.
+    def atomic_write(path, content)
+      tmp = "#{path}.tmp#{Process.pid}"
+      File.open(tmp, "w", encoding: "UTF-8") { |file| file.write(content) }
+      File.rename(tmp, path)
+    ensure
+      File.delete(tmp) if File.exist?(tmp)
+    end
+
+    def atomic_append(path, content)
+      existing = File.exist?(path) ? File.read(path, encoding: "UTF-8") : ""
+      body = existing.empty? ? content : "#{existing.rstrip}\n#{content}"
+      body += "\n" unless body.end_with?("\n")
+      atomic_write(path, body)
     end
   end
 end
