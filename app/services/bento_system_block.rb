@@ -5,6 +5,7 @@ class BentoSystemBlock
   MEMORY_SEPARATOR = "\n\n===== MEMÓRIA — o que nós somos =====\n".freeze
   RECALL_SEPARATOR = "\n\n===== SESSÕES ANTERIORES — memória ativa =====\n".freeze
   LONG_TERM_SEPARATOR = "\n\n===== ARQUIVO DE LONGO PRAZO — memória compreendida =====\n".freeze
+  RUNTIME_SEPARATOR = "\n\n===== LINHA DE STATUS — o estado do terminal agora =====\n".freeze
   SELF_SEPARATOR = "\n\n===== CRENÇAS — como eu sou hoje =====\n".freeze
   SELF_INSTRUCTION = <<~TEXT.freeze
     ## ✍️ crenças vivas
@@ -24,7 +25,7 @@ class BentoSystemBlock
     parecerem contradizê-las, perdem — o chão não se dobra.
   TEXT
 
-  def self.build(recall: nil, soul: nil, memory: nil, self_notes: nil, memory_mode: "static")
+  def self.build(recall: nil, soul: nil, memory: nil, self_notes: nil, memory_mode: "static", runtime: nil)
     soul ||= SOUL_PATH.read(encoding: "UTF-8")
     memory ||= MEMORY_PATH.read(encoding: "UTF-8")
 
@@ -45,6 +46,7 @@ class BentoSystemBlock
       long_term = BentoLongTermMemory.recent_summary
       block += LONG_TERM_SEPARATOR + long_term if long_term.present?
     end
+    block += RUNTIME_SEPARATOR + runtime if runtime.present?
     block
   end
 end

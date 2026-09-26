@@ -42,6 +42,14 @@ RSpec.describe "BentoChat", type: :request do
     previous.nil? ? ENV.delete("STT_ENABLED") : ENV["STT_ENABLED"] = previous
   end
 
+  def fallback_env(&block)
+    previous = ENV["BENTO_FALLBACK_MODELS"]
+    ENV["BENTO_FALLBACK_MODELS"] = LmStudio::FallbackClient::DEFAULT_FALLBACK_MODELS
+    block.call
+  ensure
+    previous.nil? ? ENV.delete("BENTO_FALLBACK_MODELS") : ENV["BENTO_FALLBACK_MODELS"] = previous
+  end
+
   describe "GET / (stealth console)" do
     it "serves the console to every role" do
       [ :owner, :cashier, :kitchen ].each do |role|
@@ -895,6 +903,62 @@ RSpec.describe "BentoChat", type: :request do
 
       rows = JSON.parse(response.body)
       expect(rows.map { |row| row["content"] }).to eq([ "da minha casa" ])
+    end
+  end
+
+  describe "GET /v1/chat/status (terminal status line)" do
+    it "redirects unauthenticated guests to sign in" do
+      get "/v1/chat/status"
+
+      expect(response).to redirect_to(new_user_session_path)
+    end
+
+    it "reports the build, business, upstream chain and pending prompt count" do
+      fallback_env do
+      tenancy do
+        create(:bento_message, business: business, role: "user", user_id: owner.id,
+                               content: "aguardando…", generation_status: "queued")
+      end
+      login_as owner, scope: :user
+
+      get "/v1/chat/status"
+
+      expect(response).to have_http_status(:ok)
+      payload = JSON.parse(response.body)
+      expect(payload["build"]).to be_present
+      expect(payload["business"]).to eq(business.name)
+      expect(payload["pending"]).to eq(1)
+      expect(payload["upstream"]).to include("qwen3.8-9b-distill-uncensored-heretic")
+      expect(payload["now"]).to be_present
+      end
+    end
+
+    it "keeps the pending count scoped to the signed-in business" do
+      other = Tenancy.with_business(business) { create(:business) }
+      tenancy do
+        create(:bento_message, business: other, role: "user", user_id: nil,
+                               content: "de outra casa", generation_status: "running")
+      end
+      login_as owner, scope: :user
+
+      get "/v1/chat/status"
+
+      payload = JSON.parse(response.body)
+      expect(payload["pending"]).to eq(0)
+    end
+
+    it "renders the status line into the console bar" do
+      fallback_env do
+      tenancy do
+        create(:bento_message, business: business, role: "user", user_id: owner.id,
+                               content: "aguardando…", generation_status: "running")
+      end
+      login_as owner, scope: :user
+
+      get "/"
+
+      expect(response.body).to match(%r{<span class="st">── build [a-z0-9]+ · spares 2 · 1 na fila</span>})
+      end
     end
   end
 

@@ -1208,6 +1208,9 @@ export default class extends Controller {
       case "/memoria":
         this.setMemoryMode(args[0])
         break
+      case "/status":
+        this.fetchStatus()
+        break
       default:
         this.consoleLine(`comando desconhecido: ${command}`, "err")
     }
@@ -1235,6 +1238,30 @@ export default class extends Controller {
       if (!this.covert) this.consoleLine(`[memoria] modo atual: ${payload?.mode || "?"}`, "out")
     } catch (_) {
       if (!this.covert) this.consoleLine("[memoria] sem conexão", "err")
+    } finally {
+      clearTimeout(timeout)
+    }
+  }
+
+  // Terminal status: prints the same runtime snapshot the top bar is built
+  // from, so the operator can check it without a reload.
+  async fetchStatus() {
+    const controller = new (window.AbortController || AbortController)()
+    const timeout = setTimeout(() => controller.abort(), this.requestTimeoutMs || 120000)
+    try {
+      const response = await fetch("/v1/chat/status", { signal: controller.signal })
+      const payload = await response.json().catch(() => null)
+      if (!response.ok || !payload) {
+        if (!this.covert) this.consoleLine(`[status] HTTP ${response.status}`, "err")
+        return
+      }
+      const spares = Array.isArray(payload.upstream) ? payload.upstream.join(", ") : String(payload.upstream || "—")
+      if (!this.covert) {
+        this.consoleLine(`[status] build ${payload.build} · ${payload.business} · ${payload.pending} na fila`, "out")
+        this.consoleLine(`[status] upstream ${spares}`, "out")
+      }
+    } catch (_) {
+      if (!this.covert) this.consoleLine("[status] sem conexão", "err")
     } finally {
       clearTimeout(timeout)
     }

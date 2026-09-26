@@ -27,6 +27,7 @@ class BentoChatController < ApplicationController
     @stt_enabled = SpeechToText::Registry.enabled?
     @hostname = console_hostname
     @session = console_session
+    @status_line = BentoStatus.line
     @covert = covert_mode?
     if covert_mode?
       # Covert "coder" console: blank on every visit — Bento keeps full memory
@@ -75,6 +76,14 @@ class BentoChatController < ApplicationController
     render json: rows
   end
 
+  # Runtime snapshot the console bar is built from; the terminal command
+  # /status prints this too. Same facts Bento receives in its prompt-time
+  # status block.
+  def status
+    authorize :bento_chat, :status?
+    render json: BentoStatus.summary
+  end
+
   def create
     authorize :bento_chat, :create?
 
@@ -114,7 +123,7 @@ class BentoChatController < ApplicationController
       system_block = if covert_mode?
                        BentoCoderSystem.build(recall: recall, long_term: long_term)
       else
-                       BentoSystemBlock.build(recall: recall, memory_mode: BentoMemoryMode.current)
+                       BentoSystemBlock.build(recall: recall, memory_mode: BentoMemoryMode.current, runtime: BentoStatus.line)
       end
 
       system_block += "\n\n#{BentoCoderDirective.content}" if covert_mode?

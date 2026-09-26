@@ -11,6 +11,10 @@ class BentoChatPolicy < ApplicationPolicy
     true
   end
 
+  def status?
+    true
+  end
+
   def speech?
     true
   end
