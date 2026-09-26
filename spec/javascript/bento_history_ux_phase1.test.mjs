@@ -80,7 +80,10 @@ function harness(rows = []) {
     setCallState() {},
     setCallPhase() {},
     cancelRecording() {},
-    stopSpeaking() {}
+    stopSpeaking() {},
+    showSyncProgress() {},
+    hideSyncProgress() {},
+    scheduleReconcile() {}
   });
   h.lines = lines;
   return h;
@@ -141,6 +144,37 @@ test("latest reload appends only messages newer than the current visible boundar
   assert.equal(await h.reloadLatestHistory(), true);
   assert.deepEqual(h.lines.map((item) => item.dataset.bentoId), [ "old", "latest" ]);
   assert.equal(h.rendered.has("latest"), true);
+});
+
+test("latest reload keeps the progress bar alive when a prompt is mid-generation", async () => {
+  const h = harness([{ id: "old", role: "assistant", content: "old" }]);
+  const progress = { shown: [], hidden: 0, poll: null };
+  h.showSyncProgress = (label, start) => progress.shown.push([label, start]);
+  h.hideSyncProgress = () => { progress.hidden += 1 };
+  h.scheduleReconcile = (delay) => { progress.poll = delay; };
+  context.fetch = async () => ({ ok: true, json: async () => [
+    { id: "u1", role: "user", content: "oi", generation_status: "running",
+      created_at: "2026-09-26T00:00:00Z" }
+  ] });
+  assert.equal(await h.reloadLatestHistory(), true);
+  assert.equal(progress.shown.length, 1);
+  assert.match(progress.shown[0][0], /gerando/);
+  assert.equal(progress.shown[0][1], Date.parse("2026-09-26T00:00:00Z"));
+  assert.equal(progress.poll, 8000);
+});
+
+test("latest reload hides the progress bar when nothing is in flight", async () => {
+  const h = harness([{ id: "old", role: "assistant", content: "old" }]);
+  const progress = { shown: 0, hidden: 0 };
+  h.showSyncProgress = () => { progress.shown += 1; };
+  h.hideSyncProgress = () => { progress.hidden += 1; };
+  context.fetch = async () => ({ ok: true, json: async () => [
+    { id: "old", role: "assistant", content: "old" },
+    { id: "a1", role: "assistant", content: "pronta" }
+  ] });
+  assert.equal(await h.reloadLatestHistory(), true);
+  assert.equal(progress.shown, 0);
+  assert.equal(progress.hidden, 1);
 });
 
 test("Stealth hides older messages and toggling off restores the current UI", () => {

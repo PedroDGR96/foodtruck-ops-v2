@@ -90,7 +90,7 @@ test("reconcile keeps repairing while a prompt row is still in flight (queued)",
   assert.equal(await h.reconcile(), true);
   assert.equal(h.attempts, 1);
   assert.deepEqual(h.calls.schedule, [8000]);
-  assert.equal(h.calls.pending[0], "[worker] aguardando upstream…");
+  assert.equal(h.calls.pending[0], "[worker] na fila do worker…");
 });
 
 test("reconcile shows the pending 'aguardando' state on the first pass", async () => {
@@ -102,7 +102,7 @@ test("reconcile shows the pending 'aguardando' state on the first pass", async (
 
   assert.equal(await h.reconcile(), true);
   assert.equal(h.attempts, 1);
-  assert.equal(h.calls.pending[0], "[worker] aguardando upstream…");
+  assert.equal(h.calls.pending[0], "[worker] gerando resposta…");
 });
 
 test("the sync progress bar labels the queued stage and shows elapsed time", async () => {
@@ -198,7 +198,7 @@ test("reconcile resolves the pending state once an assistant row answers the pro
   context.fetch = h.fetch;
 
   assert.equal(await h.reconcile(), true);
-  assert.equal(h.calls.pending[0], "[worker] aguardando upstream…");
+  assert.equal(h.calls.pending[0], "[worker] gerando resposta…");
   assert.equal(h.attempts, 1);
 
   assert.equal(await h.reconcile(), true);

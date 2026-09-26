@@ -768,6 +768,14 @@ export default class extends Controller {
       this.synced = true
       this.attempts = 0
       this.applyHistoryVisibility()
+      const last = rows[rows.length - 1]
+      if (last && last.role === "user" && last.generation_status !== "failed" && last.generation_status !== "succeeded") {
+        const startedAtMs = last.created_at ? new Date(last.created_at).getTime() : null
+        this.showSyncProgress(last.generation_status === "running" ? "gerando resposta…" : "na fila do worker…", startedAtMs)
+        this.scheduleReconcile(8000)
+      } else {
+        this.hideSyncProgress()
+      }
       return true
     } catch (_) {
       return false
@@ -1115,7 +1123,7 @@ export default class extends Controller {
     this.setLineDisabled(true)
     this.attempts = 0
     if (!this.covert) {
-      this.showPending("[worker] aguardando upstream…")
+      this.showPending("[worker] enviando…")
       this.scrollBottom()
     }
 
@@ -2408,10 +2416,10 @@ export default class extends Controller {
           this.attempts = 0
           return true
         }
-        if (this.attempts === 0) this.showPending("[worker] aguardando upstream…")
-        else this.showPending("[worker] reconectando…")
+        const stageLabel = status === "running" ? "gerando resposta…" : "na fila do worker…"
+        this.showPending(`[worker] ${stageLabel}`)
         const startedAtMs = last.created_at ? new Date(last.created_at).getTime() : null
-        this.showSyncProgress(status === "running" ? "gerando resposta…" : "na fila…", startedAtMs)
+        this.showSyncProgress(stageLabel, startedAtMs)
         this.attempts += 1
         if (this.attempts < this.reconcilePollMax) {
           this.scheduleReconcile(8000)
