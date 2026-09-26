@@ -52,6 +52,54 @@ body {
   max-width: 760px;
   margin: 0 auto;
 }
+.sync-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 0 14px 8px;
+  font-size: 12px;
+  color: #2e7d4f;
+}
+.sync-progress[hidden] { display: none; }
+.sync-progress-track {
+  flex: 1;
+  height: 3px;
+  background: #06230f;
+  border-radius: 2px;
+  overflow: hidden;
+}
+.sync-progress-fill {
+  display: block;
+  height: 100%;
+  width: 12%;
+  background: #3fd07f;
+  border-radius: 2px;
+  animation: sync-progress-run 1.6s ease-in-out infinite;
+}
+.sync-progress.is-running .sync-progress-fill { background: #00ff66; box-shadow: 0 0 6px #00ff66; }
+.sync-progress-text {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.sync-progress-resync {
+  background: none;
+  border: 1px solid #0a3d1f;
+  color: #3fd07f;
+  font-size: 13px;
+  line-height: 1;
+  padding: 2px 7px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+.sync-progress-resync:hover { color: #00ff66; border-color: #1f7a45; }
+@keyframes sync-progress-run {
+  0% { margin-left: 0; width: 12%; }
+  50% { margin-left: 42%; width: 20%; }
+  100% { margin-left: 88%; width: 12%; }
+}
 .composer-input-row, .composer-actions { display: flex; align-items: center; gap: 6px; }
 .composer-input-row { min-width: 0; }
 .composer-actions { justify-content: flex-end; flex-wrap: wrap; }

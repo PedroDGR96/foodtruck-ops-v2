@@ -19,6 +19,14 @@
       <%= yield %>
     </div>
 
+    <div id="sync-progress" class="sync-progress" data-bento-chat-target="progressBar" role="status" aria-live="polite" hidden>
+      <span class="sync-progress-track"><span class="sync-progress-fill" data-bento-chat-target="progressFill"></span></span>
+      <span class="sync-progress-text" data-bento-chat-target="progressText"></span>
+      <button type="button" class="sync-progress-resync" title="sincronizar com o servidor agora"
+              aria-label="sincronizar com o servidor agora"
+              data-action="click->bento-chat#forceSync">↻</button>
+    </div>
+
     <div class="camera-panel" id="camera-panel" data-bento-chat-target="cameraPanel" data-transient-menu="camera" hidden>
       <video data-bento-chat-target="cameraPreview" autoplay playsinline muted aria-label="preview da câmera"></video>
       <button type="button" data-bento-chat-target="cameraSnapshot" data-action="click->bento-chat#captureSnapshot">Capturar snapshot</button>
