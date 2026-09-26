@@ -10,6 +10,7 @@ import { Controller } from "@hotwired/stimulus"
 //
 // Slash commands (client-side, never reach the model):
 //   /share [nome]  — pick a file to share with Bento (upload; param name frees)
+//   /share *termo* — search already-shared files by name/note, click to download
 //   /files         — list files already shared, click a line to download
 //   /som           — speak a test phrase to verify the audio path
 // Assistant replies may carry an `@file:name` / `@fim` block; the client
@@ -1194,7 +1195,7 @@ export default class extends Controller {
     const [command, ...args] = text.split(/\s+/)
     switch (command) {
       case "/share":
-        this.pickFileToShare(args[0] || undefined)
+        this.shareOrSearch(args.join(" "))
         break
       case "/files":
         this.listFiles()
@@ -1988,6 +1989,45 @@ export default class extends Controller {
   }
 
   // --- file sharing tool -------------------------------------------------
+
+  // /share with a wildcard term searches already-shared files by name or note
+  // (/share *termo*); with a plain name it keeps picking a file to share.
+  shareOrSearch(term) {
+    const wildcard = term.match(/^\*(.*)\*$/)
+    if (wildcard && wildcard[1].trim()) this.searchFiles(wildcard[1].trim())
+    else this.pickFileToShare(term || undefined)
+  }
+
+  async searchFiles(term) {
+    const controller = new (window.AbortController || AbortController)()
+    const timeout = setTimeout(() => controller.abort(), this.requestTimeoutMs || 120000)
+    try {
+      const response = await fetch(`/v1/chat/files?q=${encodeURIComponent(term)}`, { signal: controller.signal })
+      if (!response.ok) {
+        this.consoleLine(`erro ao buscar arquivos (HTTP ${response.status})`, "err")
+        return
+      }
+      const rows = await response.json()
+      if (!rows.length) {
+        this.consoleLine(`nenhum arquivo corresponde a “${term}”. Use /share para compartilhar.`, "dim")
+        return
+      }
+      rows.forEach((row) => {
+        const note = row.note ? `  — ${row.note}` : ""
+        const line = this.consoleLine(`drw-r--r--  ${row.name}  (${row.byte_size ?? "?"} B)${note}`)
+        if (line) {
+          line.dataset.downloadUrl = `/v1/chat/files/${row.id}/download`
+          line.dataset.bentoRole = "file"
+          line.classList.add("file")
+        }
+      })
+      this.consoleLine(`clique em um arquivo para baixar (${rows.length} resultado${rows.length === 1 ? "" : "s"})`, "dim")
+    } catch (_) {
+      this.consoleLine("erro ao buscar arquivos (sem conexão)", "err")
+    } finally {
+      clearTimeout(timeout)
+    }
+  }
 
   pickFileToShare(name) {
     const picker = document.createElement("input")

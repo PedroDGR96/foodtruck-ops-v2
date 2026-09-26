@@ -1061,6 +1061,87 @@ RSpec.describe "BentoChat", type: :request do
       expect(names).not_to include("segredo.txt")
     end
 
+    it "filters files by a name/note search term (/share *termo*)" do
+      tenancy do
+        create(:bento_file, business: business, user: owner, name: "relatorio-faturamento.txt",
+                            note: "balanço do mês passado")
+        create(:bento_file, business: business, user: owner, name: "agenda.txt", note: "compromissos da semana")
+      end
+      login_as owner, scope: :user
+
+      get "/v1/chat/files?q=faturamento"
+
+      expect(response).to have_http_status(:ok)
+      names = JSON.parse(response.body).map { |row| row["name"] }
+      expect(names).to eq([ "relatorio-faturamento.txt" ])
+    end
+
+    it "matches the note even when the name does not contain the term" do
+      tenancy do
+        create(:bento_file, business: business, user: owner, name: "imagem.jpg", note: "vista da cidade à noite")
+      end
+      login_as owner, scope: :user
+
+      get "/v1/chat/files?q=cidade"
+
+      expect(response).to have_http_status(:ok)
+      rows = JSON.parse(response.body)
+      expect(rows.size).to eq(1)
+      expect(rows[0]["name"]).to eq("imagem.jpg")
+      expect(rows[0]["note"]).to eq("vista da cidade à noite")
+    end
+
+    it "searches case-insensitively" do
+      tenancy do
+        create(:bento_file, business: business, user: owner, name: "RELATORIO.txt", note: "meta")
+      end
+      login_as owner, scope: :user
+
+      get "/v1/chat/files?q=relatorio"
+
+      expect(response).to have_http_status(:ok)
+      expect(JSON.parse(response.body).size).to eq(1)
+    end
+
+    it "never leaks another business's files into search results (RLS)" do
+      tenancy do
+        create(:bento_file, business: business, user: owner, name: "relatorio.txt", note: "nossa meta")
+        other = create(:business)
+        create(:bento_file, business: other, user: nil, name: "segredinhos.txt", note: "relatorio bomba")
+      end
+      login_as owner, scope: :user
+
+      get "/v1/chat/files?q=relatorio"
+
+      expect(response).to have_http_status(:ok)
+      expect(JSON.parse(response.body).map { |row| row["name"] }).to eq([ "relatorio.txt" ])
+    end
+
+    it "returns an empty list when no file matches the term" do
+      tenancy do
+        create(:bento_file, business: business, user: owner, name: "agenda.txt")
+      end
+      login_as owner, scope: :user
+
+      get "/v1/chat/files?q=inexistente"
+
+      expect(response).to have_http_status(:ok)
+      expect(JSON.parse(response.body)).to eq([])
+    end
+
+    it "falls back to the full list when the search term is blank" do
+      tenancy do
+        create(:bento_file, business: business, user: owner, name: "relatorio.txt")
+        create(:bento_file, business: business, user: owner, name: "agenda.txt")
+      end
+      login_as owner, scope: :user
+
+      get "/v1/chat/files?q=%20%20"
+
+      expect(response).to have_http_status(:ok)
+      expect(JSON.parse(response.body).size).to eq(2)
+    end
+
     it "uploads a multipart file and returns its metadata" do
       login_as owner, scope: :user
 
