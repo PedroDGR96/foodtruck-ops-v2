@@ -12,7 +12,8 @@ test("every visible console action is wired to a controller handler", () => {
     "panicStop", "stopCall", "dismissCall", "dismissCamera", "dismissMenus", "setHouseMode", "configureHouseListening", "toggleHouseListening",
     "pickImageToAttach", "toggleCall", "toggleCamera", "toggleAudio", "toggleSound",
     "toggleSoundMute", "setSoundVolume", "testSound", "clearVisibleHistory", "toggleStealthMode",
-    "toggleRecording", "toggleEyes", "setEyesInterval", "toggleEyesReport", "handlePaste"
+    "toggleRecording", "toggleEyes", "setEyesInterval", "toggleEyesReport", "handlePaste",
+    "forceSync"
   ];
   assert.deepEqual(actions.sort(), expected.sort());
   for (const action of actions) {

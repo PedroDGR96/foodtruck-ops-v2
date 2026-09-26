@@ -67,7 +67,8 @@ class BentoChatController < ApplicationController
         content: message.content,
         reasoning_content: message.reasoning_content,
         generation_status: message.generation_status,
-        generation_error: message.generation_error.to_s[0, 300]
+        generation_error: message.generation_error.to_s[0, 300],
+        created_at: message.created_at
       }
     end
 

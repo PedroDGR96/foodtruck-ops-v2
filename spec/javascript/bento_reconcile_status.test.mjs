@@ -12,6 +12,8 @@ const context = vm.createContext({
   console,
   clearTimeout,
   setTimeout,
+  setInterval: () => 0,
+  clearInterval: () => {},
   document: { querySelector: () => null, visibilityState: "visible" },
   fetch: async () => ({ ok: true, json: async () => [] }),
   window: {
@@ -44,6 +46,10 @@ function harness(rows) {
   Object.assign(h, {
     stealthMode: false,
     stealthToggleTarget: { classList: { toggle() {} }, setAttribute() {}, textContent: "" },
+    progressBarTarget: { hidden: true, classList: { toggle() {} } },
+    progressTextTarget: { textContent: "" },
+    syncStartedAt: null,
+    syncElapsedTimer: null,
     rendered: renderedIds,
     lastResponseText: "",
     attempts: 0,
@@ -99,6 +105,41 @@ test("reconcile shows the pending 'aguardando' state on the first pass", async (
   assert.equal(h.calls.pending[0], "[worker] aguardando upstream…");
 });
 
+test("the sync progress bar labels the queued stage and shows elapsed time", async () => {
+  const h = harness([]);
+  h.fetch = async () => ({ ok: true, json: async () => [
+    { id: "u1", role: "user", content: "oi bento", generation_status: "queued" }
+  ] });
+  context.fetch = h.fetch;
+
+  assert.equal(await h.reconcile(), true);
+  assert.equal(h.progressBarTarget.hidden, false);
+  assert.match(h.progressTextTarget.textContent, /na fila/);
+  assert.match(h.progressTextTarget.textContent, /\d+s/);
+});
+
+test("the sync progress bar switches to 'gerando' while the worker generates", async () => {
+  const h = harness([]);
+  h.fetch = async () => ({ ok: true, json: async () => [
+    { id: "u1", role: "user", content: "oi bento", generation_status: "running" }
+  ] });
+  context.fetch = h.fetch;
+
+  assert.equal(await h.reconcile(), true);
+  assert.equal(h.progressBarTarget.hidden, false);
+  assert.match(h.progressTextTarget.textContent, /gerando resposta/);
+});
+
+test("syncNow immediately re-polls and clears the stale safety cap", async () => {
+  const h = harness([]);
+  h.attempts = 500;
+  h.fetch = async () => ({ ok: true, json: async () => [] });
+  context.fetch = h.fetch;
+
+  assert.equal(h.syncNow(), true);
+  assert.equal(h.attempts, 0);
+});
+
 test("reconcile waits far past the old 6-poll cap while the job runs", async () => {
   const h = harness([]);
   h.attempts = 220;
@@ -124,6 +165,7 @@ test("reconcile renders the real failure and stops polling when the job failed",
   assert.equal(h.attempts, 0);
   assert.deepEqual(h.calls.schedule, []);
   assert.deepEqual(h.calls.appendLine, [["err", "resposta interrompida: mi50: at concurrency limit"]]);
+  assert.equal(h.progressBarTarget.hidden, true);
 });
 
 test("reconcile gives up on a durable stale state only after the safety cap", async () => {
@@ -163,6 +205,7 @@ test("reconcile resolves the pending state once an assistant row answers the pro
   assert.equal(h.calls.pending.at(-1), "drop");
   assert.equal(h.attempts, 0);
   assert.deepEqual(h.calls.schedule, [8000]);
+  assert.equal(h.progressBarTarget.hidden, true);
 });
 
 test("deferred reconcile is still ignored after history invalidation", async () => {

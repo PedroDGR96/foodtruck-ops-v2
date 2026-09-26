@@ -15,7 +15,7 @@ import { Controller } from "@hotwired/stimulus"
 // Assistant replies may carry an `@file:name` / `@fim` block; the client
 // downloads the produced file and clips the block out of display and speech.
 export default class extends Controller {
-  static targets = ["log", "form", "input", "attach", "mic", "mode", "camera", "cameraPanel", "cameraPreview", "cameraSnapshot", "cameraClose", "audioToggle", "callIndicator", "lookRequest", "lookCountdown", "autoLook", "autoLookInterval", "soundToggle", "soundMute", "soundVolume", "soundState", "soundTest", "soundMenu", "soundMenuSummary", "playResponse", "callButton", "callPanel", "callState", "callRecording", "callListening", "callSpeaking", "callMute", "callStop", "callHear", "callClose", "clearHistory", "stealthToggle", "houseMode", "houseWakeWord", "houseVadThreshold", "houseSilence", "houseStart", "houseState", "houseIndicator", "housePanic", "houseMenu", "houseMenuSummary", "houseMenuLabel", "closeMenus", "eyesToggle", "eyesIndicator", "eyesInterval", "eyesMenu", "eyesMenuSummary", "eyesState", "eyesReport"]
+  static targets = ["log", "form", "input", "attach", "mic", "mode", "camera", "cameraPanel", "cameraPreview", "cameraSnapshot", "cameraClose", "audioToggle", "callIndicator", "lookRequest", "lookCountdown", "autoLook", "autoLookInterval", "soundToggle", "soundMute", "soundVolume", "soundState", "soundTest", "soundMenu", "soundMenuSummary", "playResponse", "callButton", "callPanel", "callState", "callRecording", "callListening", "callSpeaking", "callMute", "callStop", "callHear", "callClose", "clearHistory", "stealthToggle", "houseMode", "houseWakeWord", "houseVadThreshold", "houseSilence", "houseStart", "houseState", "houseIndicator", "housePanic", "houseMenu", "houseMenuSummary", "houseMenuLabel", "closeMenus", "eyesToggle", "eyesIndicator", "eyesInterval", "eyesMenu", "eyesMenuSummary", "eyesState", "eyesReport", "progressBar", "progressText", "progressFill"]
 
   connect() {
     this.host = this.formTarget.dataset.host || "user@bento"
@@ -42,6 +42,8 @@ export default class extends Controller {
     this.historyReloadPending = false
     this.historyReloadAbortController = null
     this.reconcileAbortController = null
+    this.syncStartedAt = null
+    this.syncElapsedTimer = null
     this.chatAbortController = null
     // Visible Send button (optional element, not a Stimulus target) mirrors the
     // line lock so PC + phone can submit through the same form submit path.
@@ -123,6 +125,13 @@ export default class extends Controller {
       else this.panicStop()
     }
     document.addEventListener("visibilitychange", this.visibilityHandler)
+    // Server sync beyond the throttled repair timer: browser timers freeze on
+    // hidden tabs, so re-poll immediately on focus and on reconnection so a
+    // prompt answered while the tab was away shows up without a reload.
+    this.focusHandler = () => this.syncNow()
+    this.onlineHandler = () => this.syncNow()
+    window.addEventListener("focus", this.focusHandler)
+    window.addEventListener("online", this.onlineHandler)
     // The reply audio plays through an AudioContext; browsers only run it
     // after user activation, so the FIRST interaction anywhere primes it
     // (typing, tapping the log, tapping the input). Falls back gracefully.
@@ -158,6 +167,8 @@ export default class extends Controller {
   disconnect() {
     window.removeEventListener("pagehide", this.pagehideHandler)
     document.removeEventListener("visibilitychange", this.visibilityHandler)
+    window.removeEventListener("focus", this.focusHandler)
+    window.removeEventListener("online", this.onlineHandler)
     document.removeEventListener("pointerdown", this.unlockHandler)
     document.removeEventListener("touchstart", this.unlockHandler)
     document.removeEventListener("keydown", this.unlockHandler)
@@ -1126,6 +1137,7 @@ export default class extends Controller {
         if (!response.ok) {
           const payload = await response.json().catch(() => null)
           if (!this.covert) {
+            this.hideSyncProgress()
             this.dropPending()
             this.appendLine("err", "", `erro: ${payload?.error?.message || payload?.error || `HTTP ${response.status}`}`)
           }
@@ -2390,6 +2402,7 @@ export default class extends Controller {
           // The job exhausted its retries upstream; show the real reason
           // instead of leaving the prompt hanging or telling the user to
           // reload into the void.
+          this.hideSyncProgress()
           this.dropPending()
           this.appendLine("err", "", `resposta interrompida: ${last.generation_error || "falha na geração"}`)
           this.attempts = 0
@@ -2397,15 +2410,19 @@ export default class extends Controller {
         }
         if (this.attempts === 0) this.showPending("[worker] aguardando upstream…")
         else this.showPending("[worker] reconectando…")
+        const startedAtMs = last.created_at ? new Date(last.created_at).getTime() : null
+        this.showSyncProgress(status === "running" ? "gerando resposta…" : "na fila…", startedAtMs)
         this.attempts += 1
         if (this.attempts < this.reconcilePollMax) {
           this.scheduleReconcile(8000)
         } else {
           this.attempts = 999
           this.dropPending()
+          this.hideSyncProgress()
           this.appendLine("dim", "", "o processamento demorou — recarregue a página para continuar")
         }
       } else {
+        this.hideSyncProgress()
         this.dropPending()
         this.attempts = 0
       }
@@ -2437,6 +2454,48 @@ export default class extends Controller {
     this.timeout = setTimeout(() => {
       if (this.attempts < 999) this.reconcile()
     }, delay)
+  }
+
+  syncNow() {
+    if (this.reconciling) return false
+    this.attempts = 0
+    this.reconcile()
+    return true
+  }
+
+  forceSync() {
+    this.syncNow()
+  }
+
+  showSyncProgress(label, startedAtMs) {
+    if (this.covert) return
+    this.syncLabel = label
+    if (startedAtMs != null) this.syncStartedAt = startedAtMs
+    else if (this.syncStartedAt == null) this.syncStartedAt = Date.now()
+    this.updateSyncElapsed()
+    if (this.progressBarTarget.hidden) {
+      this.progressBarTarget.hidden = false
+      this.progressBarTarget.classList.toggle("is-running", label.includes("gerando"))
+    }
+    clearInterval(this.syncElapsedTimer)
+    this.syncElapsedTimer = setInterval(() => this.updateSyncElapsed(), 1000)
+  }
+
+  hideSyncProgress() {
+    clearInterval(this.syncElapsedTimer)
+    this.syncElapsedTimer = null
+    this.syncStartedAt = null
+    this.syncLabel = null
+    if (this.progressBarTarget) {
+      if (this.progressTextTarget) this.progressTextTarget.textContent = ""
+      this.progressBarTarget.hidden = true
+    }
+  }
+
+  updateSyncElapsed() {
+    if (!this.progressTextTarget || !this.syncStartedAt) return
+    const elapsed = Math.max(0, Math.round((Date.now() - this.syncStartedAt) / 1000))
+    this.progressTextTarget.textContent = `${this.syncLabel || "…"} · ${elapsed}s`
   }
 
   renderRow(row) {
