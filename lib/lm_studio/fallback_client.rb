@@ -12,7 +12,11 @@ module LmStudio
   # (a bare model name targets LM_STUDIO_URL). With the env empty the wrapper
   # behaves exactly like the plain client.
   class FallbackClient < Base
-    RETRYABLE_STATUSES = [ 429, 502 ].freeze
+    # 429 and 502 mirror the road daemon's retry set. 503 is the "no free
+    # prediction slot" answer a single-slot LM Studio box gives when another
+    # generation is already running — treating it as terminal would throw away
+    # the whole attempt (and the next spare) on a box that heals in seconds.
+    RETRYABLE_STATUSES = [ 429, 502, 503 ].freeze
     VISION_FALLBACK_MODELS = [
       "qwen3.8-9b-heretic-uncensored-nvfp4",
       "qwen3.8-9b-distill-uncensored-heretic"

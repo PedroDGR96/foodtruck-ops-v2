@@ -1,3 +1,8 @@
-:concurrency: 5
+# The LAN model fleet is effectively single-slot per box (mi50 27B + two
+# fallback distills, one generation at a time each). Firing five chats in
+# parallel saturates every slot at once and turns bursts into serialized waits
+# plus 429/502/503 storms; two is enough for one human + the loops and keeps
+# each box serving at most one generation at a time.
+:concurrency: 2
 :queues:
   - default
