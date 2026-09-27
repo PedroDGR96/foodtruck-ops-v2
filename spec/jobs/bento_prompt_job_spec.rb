@@ -117,7 +117,7 @@ RSpec.describe BentoPromptJob, type: :job do
     expect(spare.last_payload["model"]).to eq("qwen3.8-9b-heretic-uncensored-nvfp4")
   end
 
-  it "falls back to reasoning_content when the model returns empty content" do
+  it "never shows reasoning_content as the visible answer" do
     mock = LmStudio::MockClient.new(
       reply: mock_reply(content: "", reasoning: "Pensei nisso com calma e a resposta é essa.")
     )
@@ -129,10 +129,31 @@ RSpec.describe BentoPromptJob, type: :job do
     run(business.id, user_message.id)
 
     tenancy do
-      expect(user_message.reload.generation_status).to eq(BentoMessage::GENERATION_SUCCEEDED)
       assistant = BentoMessage.where(role: "assistant").last
-      expect(assistant.content).to eq("Pensei nisso com calma e a resposta é essa.")
+      # The reasoning is private thinking. It may be stored on the row, but it
+      # must never become the text Bento "says" in the console.
+      expect(assistant&.content.to_s).not_to include("Pensei nisso")
+      expect(user_message.reload.generation_status).to eq(BentoMessage::GENERATION_FAILED)
     end
+  end
+
+  it "retries once with a larger budget and keeps the real answer" do
+    first = mock_reply(content: "", reasoning: "raciocínio que consumiu o orçamento")
+    second = mock_reply(content: "A resposta de verdade, com espaço para caber.")
+    mock = LmStudio::MockClient.new(replies: [ first, second ])
+    LmStudio::Registry.register(:lm_studio, mock)
+    user_message = tenancy do
+      BentoMessage.create!(business: business, role: "user", content: "oi", generation_status: "queued")
+    end
+
+    run(business.id, user_message.id)
+
+    tenancy do
+      expect(user_message.reload.generation_status).to eq(BentoMessage::GENERATION_SUCCEEDED)
+      expect(BentoMessage.where(role: "assistant").last.content).to eq("A resposta de verdade, com espaço para caber.")
+    end
+    sent_budget = mock.last_payload[:max_tokens] || mock.last_payload["max_tokens"]
+    expect(sent_budget.to_i).to be >= 8192
   end
 
   it "fails with a stated reason when content and reasoning_content are both empty" do

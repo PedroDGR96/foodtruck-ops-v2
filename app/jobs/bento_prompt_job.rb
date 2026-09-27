@@ -88,7 +88,7 @@ class BentoPromptJob < ApplicationJob
 
     reply = LmStudio::Registry.adapter_for(:lm_studio).chat(payload)
     reply = run_tool_rounds(payload, reply, read_only: user_message.user&.read_only?)
-    process_reply(user_message, reply)
+    process_reply(user_message, reply, payload: payload)
   end
 
   # When the model asks for tools (@tool:<name> lines at column 0), execute
@@ -140,13 +140,26 @@ class BentoPromptJob < ApplicationJob
     reply.body.dig("choices", 0, "message", "content").to_s
   end
 
-  def process_reply(user_message, reply)
+  # The answer Pedro/Bento actually reads. Deliberately ignores
+  # `reasoning_content`: that is private thinking, never the reply.
+  def visible_content(reply)
+    reply_content(reply).to_s.strip
+  end
+
+  def process_reply(user_message, reply, payload: nil)
     if reply.success?
       assistant = persist_assistant(user_message, reply)
-      # A nil assistant means the model produced nothing visible — e.g. the
-      # whole token budget went into `reasoning_content`. Marking that
-      # "succeeded" is what made Bento look like she had gone quiet, so it is
-      # a failure with a stated reason instead.
+      if assistant.nil?
+        # Nothing visible came back — the budget was spent on reasoning. One
+        # retry with real headroom is the honest fix; substituting the
+        # reasoning text would show Bento's private thinking as her answer.
+        retry_reply = retry_with_more_budget(payload) if payload
+        return process_reply(user_message, retry_reply) if retry_reply && retry_reply.success?
+      end
+
+      # A nil assistant still means no visible answer was ever produced. It is
+      # reported as a failure with a reason rather than a silent success, which
+      # is what made Bento look like she had gone quiet.
       if assistant.nil?
         return fail_non_retryable(user_message, reply)
       end
@@ -159,6 +172,25 @@ class BentoPromptJob < ApplicationJob
     return fail_non_retryable(user_message, reply) unless retryable_status?(reply.status)
 
     raise StandardError, "upstream HTTP #{reply.status}: #{reply.body}"
+  end
+
+  # Re-asks the engine once with a much larger budget. Reasoning models emit
+  # `reasoning_content` first; when that eats the whole allowance the visible
+  # `content` is empty. Doubling-plus gives the answer room to land. Returns
+  # nil when there is nothing to retry, so the caller keeps the original reply.
+  EMPTY_RETRY_BUDGET = 8_192
+
+  def retry_with_more_budget(payload)
+    return nil if payload.blank?
+
+    retry_payload = payload.to_h.deep_dup
+    retry_payload[:max_tokens] = [ retry_payload[:max_tokens].to_i, EMPTY_RETRY_BUDGET ].max
+    Rails.logger.info("bento_prompt_job: resposta sem conteúdo visível — repetindo com max_tokens=#{retry_payload[:max_tokens]}")
+    reply = LmStudio::Registry.adapter_for(:lm_studio).chat(retry_payload)
+    visible_content(reply).present? ? reply : nil
+  rescue StandardError => e
+    Rails.logger.warn("bento_prompt_job: repetição com orçamento maior falhou: #{e.message.to_s[0, 120]}")
+    nil
   end
 
   def fail_non_retryable(user_message, reply)
@@ -226,16 +258,12 @@ class BentoPromptJob < ApplicationJob
       content = parsed_notes[:kept].strip
     end
 
-    # A reasoning model can spend the entire token budget before emitting any
-    # visible `content`. Falling back to the reasoning text turns a silent empty
-    # reply into a real answer; when both are blank the row is failed instead.
-    if content.blank?
-      reasoning = reply_message["reasoning_content"].to_s.strip
-      if reasoning.present?
-        content = reasoning
-        Rails.logger.info("bento_prompt_job: content vazio — usando reasoning_content como resposta visível")
-      end
-    end
+    # A reasoning model can spend the whole token budget before emitting any
+    # visible `content`. The reasoning text is NOT substituted as the answer:
+    # it is her private thinking, and showing it as the reply makes the console
+    # read like a transcript of her internal monologue. An empty answer is
+    # retried with a larger budget instead (see `retry_with_more_budget`),
+    # and only a still-empty answer is reported as a failure.
     return if content.blank?
 
     BentoMessage.create!(
