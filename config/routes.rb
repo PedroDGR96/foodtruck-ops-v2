@@ -27,6 +27,10 @@ Rails.application.routes.draw do
   get "/v1/chat/memory-mode", to: "bento_chat#memory_mode"
   post "/v1/chat/memory-mode", to: "bento_chat#set_memory_mode"
 
+  get "/v1/chat/tokens", to: "tokens#index"
+  post "/v1/chat/tokens", to: "tokens#create"
+  delete "/v1/chat/tokens/:id", to: "tokens#destroy"
+
   # Reveal health status on /up that returns 200 if the app boots with no exceptions, otherwise 500.
   # Can be used by load balancers and uptime monitors to verify that the app is live.
   get "up" => "rails/health#show", as: :rails_health_check

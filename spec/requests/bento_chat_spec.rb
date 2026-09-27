@@ -855,6 +855,7 @@ RSpec.describe "BentoChat", type: :request do
                                content: "primeira pergunta", created_at: 2.minutes.ago)
         create(:bento_message, business: business, role: "assistant",
                                content: "primeira resposta", reasoning_content: "pensando…",
+                               original_message: BentoMessage.find_by(content: "primeira pergunta"),
                                created_at: 1.minute.ago)
         create(:bento_message, business: business, role: "user", user_id: owner.id,
                                content: "segunda pergunta")
@@ -870,6 +871,7 @@ RSpec.describe "BentoChat", type: :request do
         .to eq([ "primeira pergunta", "primeira resposta", "segunda pergunta" ])
       expect(rows[1]["reasoning_content"]).to eq("pensando…")
       expect(rows.map { |row| row["id"] }).to all(match(/\A[0-9a-f-]{36}\z/))
+      expect(rows[1]["original_message_id"]).to eq(tenancy { BentoMessage.find_by(content: "primeira pergunta").id })
       expect(rows.map { |row| row["content"] }).not_to include("bloco injetado")
     end
 
