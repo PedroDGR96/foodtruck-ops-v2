@@ -87,7 +87,7 @@ class BentoPromptJob < ApplicationJob
     payload = options.fetch("payload").deep_symbolize_keys
 
     reply = LmStudio::Registry.adapter_for(:lm_studio).chat(payload)
-    reply = run_tool_rounds(payload, reply)
+    reply = run_tool_rounds(payload, reply, read_only: user_message.user&.read_only?)
     process_reply(user_message, reply)
   end
 
@@ -97,7 +97,7 @@ class BentoPromptJob < ApplicationJob
   # Without @tool calls, or once the reply stops asking, the path is untouched.
   # The whole loop stays inside the tenant block, so the tool executions
   # (BentoFile, BentoStatus, BentoSelfNotes) keep their RLS context.
-  def run_tool_rounds(payload, reply)
+  def run_tool_rounds(payload, reply, read_only: false)
     adapter = LmStudio::Registry.adapter_for(:lm_studio)
     BentoTool::MAX_ROUNDS.times do
       break unless reply.success?
@@ -109,6 +109,8 @@ class BentoPromptJob < ApplicationJob
       results = calls.map do |call|
         if call[:error]
           BentoTool::Result.failure(call[:name], call[:error])
+        elsif read_only && call[:name] == "memory_add"
+          BentoTool::Result.failure(call[:name], "sessão somente-leitura não grava memória")
         else
           BentoTool.execute(call[:name], call[:args])
         end

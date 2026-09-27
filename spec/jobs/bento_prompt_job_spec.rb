@@ -371,5 +371,28 @@ RSpec.describe BentoPromptJob, type: :job do
 
       expect(mock.payloads.size).to eq(1)
     end
+
+    it "recusa memory_add para sessão somente-leitura e o modelo vê a FALHA" do
+      reader = Tenancy.with_business(business) { create(:user, :read_only, business: business) }
+      mock = LmStudio::MockClient.new(replies: [
+        mock_reply(content: "@tool:memory_add {\"kind\":\"belief\",\"text\":\"quero gravar isto\"}\nvou gravar"),
+        mock_reply(content: "Entendi — não gravei, esta sessão é só leitura.")
+      ])
+      LmStudio::Registry.register(:lm_studio, mock)
+      user_message = tenancy do
+        BentoMessage.create!(business: business, user: reader, role: "user",
+                             content: "grava algo pra ti", generation_status: BentoMessage::GENERATION_QUEUED)
+      end
+
+      run(business.id, user_message.id)
+
+      follow = mock.payloads.last
+      expect(follow[:messages].last[:content]).to include("FALHA:")
+      expect(follow[:messages].last[:content]).to include("somente-leitura")
+      tenancy do
+        expect(BentoSelfNotes.read).not_to include("quero gravar isto")
+        expect(user_message.reload.generation_status).to eq(BentoMessage::GENERATION_SUCCEEDED)
+      end
+    end
   end
 end

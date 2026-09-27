@@ -4,10 +4,12 @@
 # parses tool calls out of a reply (`@tool:<name> ...` at column 0), executes
 # up to MAX_TOOLS_PER_REPLY of them, feeds the results back as a new user
 # message and lets the model finish — see BentoPromptJob#run_tool_rounds.
-# Tools are mostly read-only; the only write (memory_add) goes through the same
-# guarded BentoSelfNotes path the @belief/@self_save markers use, and the file
-# tools are sandboxed to BentoRuntimeDir.root. Anything unexpected fails into a
-# named error returned to the model, never an exception out of the job.
+# Tools are mostly read-only; the only write (memory_add) is refused for
+# read-only sessions by the job and otherwise goes through BentoSelfNotes, and
+# the file tools are sandboxed to BentoRuntimeDir.root. Tool output is
+# neutralized against marker-shaped lines so shared content cannot inject calls.
+# Anything unexpected fails into a named error returned to the model, never an
+# exception out of the job.
 class BentoTool
   MAX_TOOLS_PER_REPLY = 4
   MAX_ROUNDS = 3
@@ -93,6 +95,17 @@ class BentoTool
     parse(content)[:kept]
   end
 
+  # Tool output is fed back to the model as a fresh user message. A file (or a
+  # web snippet) whose content starts a line with a marker at column 0 must not
+  # be able to inject a real call when the model echoes it, so marker-shaped
+  # lines are indented here — out of the parser's reach — instead of left as
+  # instructions.
+  def self.neutralize_output(content)
+    content.to_s.lines.map do |line|
+      line.start_with?("@tool:", "@belief:", "@self_save:", "@file:") ? " #{line}" : line
+    end.join
+  end
+
   # Executes one call. Runs inside the job's tenant block, so BentoFile
   # queries stay inside RLS. Never raises: a handler error becomes a named
   # failure result for the model to see and own.
@@ -100,7 +113,8 @@ class BentoTool
     spec = TOOLS[name]
     return Result.failure(name, "ferramenta desconhecida") unless spec
 
-    Result.success(name, truncate(spec[:handler].call(args.to_h).to_s))
+    output = spec[:handler].call(args.to_h)
+    Result.success(name, truncate(neutralize_output(output.to_s)))
   rescue StandardError => e
     Result.failure(name, "falha ao executar: #{e.message.to_s[0, 300]}")
   end
@@ -121,6 +135,7 @@ class BentoTool
     path = dir.present? ? BentoRuntimeDir.root.join(dir) : BentoRuntimeDir.root
     raise "pasta inexistente" unless path.directory?
 
+    path = resolved_within_root(path)
     entries = path.children.sort_by(&:basename).first(60).map do |child|
       child.directory? ? "· #{child.basename}/" : "· #{child.basename} (#{child.size} B)"
     end
@@ -185,6 +200,21 @@ class BentoTool
     real
   rescue Errno::ENOENT
     raise "arquivo inexistente"
+  end
+
+  # Resolves a directory under the root and returns its real path, refusing any
+  # symlink that lands outside the sandbox (same rule resolve_safe enforces).
+  def self.resolved_within_root(path)
+    root = BentoRuntimeDir.root
+    raise "raiz inexistente" unless root.directory?
+
+    base = root.realpath.to_s
+    real = path.realpath.to_s
+    raise "caminho fora da raiz" unless real == base || real.start_with?("#{base}/")
+
+    Pathname.new(real)
+  rescue Errno::ENOENT
+    raise "pasta inexistente"
   end
 
   def self.truncate(content)
