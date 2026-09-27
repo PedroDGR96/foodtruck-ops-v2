@@ -209,15 +209,23 @@ class BentoChatController < ApplicationController
     send_data wav, type: "audio/wav", disposition: "inline"
   end
 
-  # File-sharing tool for the console: list what was shared with Bento.
+  # File-sharing tool for the console: list (or search, via `/share *termo*`)
+  # what was shared with Bento. Search matches the shared name and the note;
+  # a blank/absent term falls back to the full newest-first list.
   def files
     authorize :bento_chat, :files?
 
-    rows = BentoFile.reorder(created_at: :desc, id: :desc)
-                    .limit(50)
-                    .to_a
+    relation = params[:q].to_s.strip.presence ? BentoFile.by_term(params[:q]) : BentoFile.all
+    rows = relation.reorder(created_at: :desc, id: :desc)
+                   .limit(50)
+                   .to_a
 
-    render json: rows.map { |file| { id: file.id, name: file.name, content_type: file.content_type, byte_size: file.byte_size } }
+    render json: rows.map do |file|
+      {
+        id: file.id, name: file.name, note: file.note,
+        content_type: file.content_type, byte_size: file.byte_size
+      }
+    end
   end
 
   # Accept a shared file (multipart). Tenancy is handled by the middleware; the

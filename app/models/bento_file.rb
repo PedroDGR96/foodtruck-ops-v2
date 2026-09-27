@@ -68,6 +68,18 @@ class BentoFile < ApplicationRecord
     content_type.start_with?("text/") || ALLOWED_CONTENT_TYPES.include?(content_type)
   end
 
+  # Case-insensitive search over the shared name and the optional note, used by
+  # the `/share *termo*` console command. Stays on the default BusinessScoped
+  # scope, so callers still need the usual RLS/with_business discipline around
+  # it; a blank term matches nothing so the caller can fall back to listing.
+  def self.by_term(term)
+    query = term.to_s.strip
+    return none if query.blank?
+
+    escaped = ActiveRecord::Base.sanitize_sql_like(query)
+    where("name ILIKE :q OR note ILIKE :q", q: "%#{escaped}%")
+  end
+
   private
 
   def self.create_durable_blob(uploaded, key)

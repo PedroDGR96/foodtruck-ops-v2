@@ -16,6 +16,46 @@ RSpec.describe BentoFile, type: :model do
     expect(file.errors[:name]).not_to be_empty
   end
 
+  describe ".by_term" do
+    before do
+      Tenancy.with_business(business) do
+        create(:bento_file, business: business, name: "relatorio-faturamento.txt", note: "balanço do mês")
+        create(:bento_file, business: business, name: "agenda.txt", note: "compromissos da semana")
+      end
+      other = create(:business)
+      Tenancy.with_business(other) do
+        create(:bento_file, business: other, name: "segredo-faturamento.txt", note: "outra casa")
+      end
+    end
+
+    it "matches the term across name and note, case-insensitively" do
+      names = Tenancy.with_business(business) { described_class.by_term("Faturamento").pluck(:name) }
+
+      expect(names).to eq([ "relatorio-faturamento.txt" ])
+    end
+
+    it "matches on the note when the name differs" do
+      names = Tenancy.with_business(business) { described_class.by_term("semana").pluck(:name) }
+
+      expect(names).to eq([ "agenda.txt" ])
+    end
+
+    it "returns none for a blank term (caller falls back to listing)" do
+      expect(Tenancy.with_business(business) { described_class.by_term("   ").to_a }).to be_empty
+      expect(Tenancy.with_business(business) { described_class.by_term(nil).to_a }).to be_empty
+    end
+
+    it "returns none when nothing matches" do
+      expect(Tenancy.with_business(business) { described_class.by_term("inexistente").to_a }).to be_empty
+    end
+
+    it "never leaks another business's files" do
+      names = Tenancy.with_business(business) { described_class.by_term("faturamento").pluck(:name) }
+
+      expect(names).to eq([ "relatorio-faturamento.txt" ])
+    end
+  end
+
   it "attaches the uploaded multipart file and stamps content type and size" do
     tempfile = Tempfile.new("upload")
     tempfile.write("RELATORIO")
