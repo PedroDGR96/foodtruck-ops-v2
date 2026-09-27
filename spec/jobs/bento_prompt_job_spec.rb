@@ -280,4 +280,96 @@ RSpec.describe BentoPromptJob, type: :job do
       expect(BentoMessage.where(role: "assistant").first.content).to eq("resposta original")
     end
   end
+
+  describe "ferramentas (@tool)" do
+    def tool_user_message!
+      tenancy do
+        BentoMessage.create!(business: business, role: "user", content: "usa a ferramenta world",
+                             generation_status: "queued")
+      end
+    end
+
+    it "executa a chamada, realimenta o resultado e persiste a resposta final sem o marcador" do
+      mock = LmStudio::MockClient.new(replies: [
+        mock_reply(content: "@tool:world\n\nEstou no servidor."),
+        mock_reply(content: "Fiquei de olho no mapa. Estou em #{business.name}.")
+      ])
+      LmStudio::Registry.register(:lm_studio, mock)
+      user_message = tool_user_message!
+
+      run(business.id, user_message.id)
+
+      tenancy do
+        expect(user_message.reload.generation_status).to eq(BentoMessage::GENERATION_SUCCEEDED)
+        assistant = BentoMessage.where(role: "assistant").last
+        expect(assistant.content).to include(business.name)
+        expect(assistant.content).not_to include("@tool:")
+      end
+      expect(mock.payloads.size).to eq(2)
+      follow = mock.payloads.last
+      expect(follow[:messages].last[:role]).to eq("user")
+      expect(follow[:messages].last[:content]).to include("@world:")
+    end
+
+    it "roda no máximo MAX_ROUNDS rodadas e remove chamadas sem execução do visível" do
+      replies = 4.times.map { mock_reply(content: "@tool:status\npronto") }
+      mock = LmStudio::MockClient.new(replies: replies)
+      LmStudio::Registry.register(:lm_studio, mock)
+      user_message = tool_user_message!
+
+      run(business.id, user_message.id)
+
+      # initial chat + MAX_ROUNDS follow-ups, without looping forever
+      expect(mock.payloads.size).to eq(1 + BentoTool::MAX_ROUNDS)
+      tenancy do
+        assistant = BentoMessage.where(role: "assistant").last
+        expect(assistant.content).to eq("pronto")
+        expect(assistant.content).not_to include("@tool:")
+      end
+    end
+
+    it "limita a MAX_TOOLS_PER_REPLY ferramentas numa mesma resposta" do
+      content = 6.times.map { "@tool:status" }.join("\n")
+      mock = LmStudio::MockClient.new(replies: [
+        mock_reply(content: content),
+        mock_reply(content: "muitas ferramentas, sem problema.")
+      ])
+      LmStudio::Registry.register(:lm_studio, mock)
+      user_message = tool_user_message!
+
+      run(business.id, user_message.id)
+
+      follow = mock.payloads.last
+      expect(follow[:messages].last[:content].scan("@status:").size)
+        .to eq(BentoTool::MAX_TOOLS_PER_REPLY)
+    end
+
+    it "devolve o erro de uma ferramenta desconhecida e mesmo assim termina" do
+      mock = LmStudio::MockClient.new(replies: [
+        mock_reply(content: "@tool:nonsense {}\nme ajude"),
+        mock_reply(content: "Essa ferramenta não existe por aqui.")
+      ])
+      LmStudio::Registry.register(:lm_studio, mock)
+      user_message = tool_user_message!
+
+      run(business.id, user_message.id)
+
+      follow = mock.payloads.last
+      expect(follow[:messages].last[:content]).to include("FALHA:")
+      expect(follow[:messages].last[:content]).to include("ferramenta desconhecida")
+      tenancy do
+        expect(user_message.reload.generation_status).to eq(BentoMessage::GENERATION_SUCCEEDED)
+      end
+    end
+
+    it "não roda loop quando o upstream falha na primeira chamada" do
+      mock = LmStudio::MockClient.new(reply: { "error" => { "message" => "mi50 busy" } }, status: 502)
+      LmStudio::Registry.register(:lm_studio, mock)
+      user_message = tool_user_message!
+
+      expect { run(business.id, user_message.id) }.to raise_error(/upstream HTTP 502/)
+
+      expect(mock.payloads.size).to eq(1)
+    end
+  end
 end

@@ -999,6 +999,30 @@ RSpec.describe "BentoChat", type: :request do
     end
   end
 
+  describe "GET /v1/chat/world (onde estou + ferramentas)" do
+    it "redirects unauthenticated guests to sign in" do
+      get "/v1/chat/world"
+
+      expect(response).to redirect_to(new_user_session_path)
+    end
+
+    it "exposes the orientation facts and the tool manifest" do
+      login_as owner, scope: :user
+
+      get "/v1/chat/world"
+
+      expect(response).to have_http_status(:ok)
+      payload = JSON.parse(response.body)
+      expect(payload["machine"]).to be_present
+      expect(payload["business"]).to eq(business.name)
+      expect(payload["business_short_id"]).to eq(business.id.to_s[0, 8])
+      expect(payload["root"]).to eq(BentoRuntimeDir.root.to_s)
+      expect(payload["manifest"]).to include("@tool:world")
+      expect(payload["manifest"]).to include("@tool:web_search")
+      expect(payload["now"]).to be_present
+    end
+  end
+
   describe "GET /v1/chat/speech (server-side reply audio)" do
     it "redirects unauthenticated guests to sign in" do
       get "/v1/chat/speech", params: { text: "oi bento" }

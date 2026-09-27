@@ -87,7 +87,55 @@ class BentoPromptJob < ApplicationJob
     payload = options.fetch("payload").deep_symbolize_keys
 
     reply = LmStudio::Registry.adapter_for(:lm_studio).chat(payload)
+    reply = run_tool_rounds(payload, reply)
     process_reply(user_message, reply)
+  end
+
+  # When the model asks for tools (@tool:<name> lines at column 0), execute
+  # them server-side and let it finish: each round appends the results as a
+  # fresh user message and re-calls the engine, bounded by BentoTool::MAX_ROUNDS.
+  # Without @tool calls, or once the reply stops asking, the path is untouched.
+  # The whole loop stays inside the tenant block, so the tool executions
+  # (BentoFile, BentoStatus, BentoSelfNotes) keep their RLS context.
+  def run_tool_rounds(payload, reply)
+    adapter = LmStudio::Registry.adapter_for(:lm_studio)
+    BentoTool::MAX_ROUNDS.times do
+      break unless reply.success?
+
+      calls = BentoTool.parse(reply_content(reply))[:calls]
+      break if calls.empty?
+
+      calls = calls.first(BentoTool::MAX_TOOLS_PER_REPLY)
+      results = calls.map do |call|
+        if call[:error]
+          BentoTool::Result.failure(call[:name], call[:error])
+        else
+          BentoTool.execute(call[:name], call[:args])
+        end
+      end
+      Rails.logger.info(
+        "bento_tool: #{results.size} ferramenta(s): #{results.map { |r| "#{r.name}=#{r.ok ? 'ok' : 'erro'}" }.join(' ')}"
+      )
+      reply = adapter.chat(tool_follow_up_payload(payload, results))
+    end
+    reply
+  end
+
+  def tool_follow_up_payload(payload, results)
+    text = +"### resultados das ferramentas\n"
+    results.each do |result|
+      text << "\n@#{result.name}:\n"
+      text << (result.ok ? result.output.to_s : "FALHA: #{result.error}")
+      text << "\n"
+    end
+    text << "\nNão repitas essas ferramentas; usa os resultados para terminar a tua resposta."
+    payload.merge(messages: Array(payload[:messages]) + [ { role: "user", content: text } ])
+  end
+
+  def reply_content(reply)
+    return "" unless reply.body.is_a?(Hash)
+
+    reply.body.dig("choices", 0, "message", "content").to_s
   end
 
   def process_reply(user_message, reply)
@@ -136,18 +184,29 @@ class BentoPromptJob < ApplicationJob
     reply_message = reply.body.dig("choices", 0, "message") if reply.body.is_a?(Hash)
     return unless reply_message
 
+    # Leftover @tool markers that were never executed (ran out of rounds) must
+    # not reach the console; the kept text is what the reply really said.
+    parsed_content = BentoTool.parse(reply_message["content"])
+    leftover_calls = parsed_content[:calls]
+    tool_stripped = parsed_content[:kept]
+    if leftover_calls.any?
+      Rails.logger.info(
+        "bento_tool: #{leftover_calls.size} chamada(s) de ferramenta sem execução removida(s) da resposta visível"
+      )
+    end
+
     if user_message.user&.read_only?
       # Read-only session: the account can see every memory (recall, status,
       # self-notes) through the system block, but nothing it says may write to
       # Bento's notes. Markers are still stripped from the visible reply; the
       # skip is named in the log, never silent.
-      parsed_notes = BentoSelfNotes.extract(reply_message["content"])
+      parsed_notes = BentoSelfNotes.extract(tool_stripped)
       Rails.logger.info(
         "bento_self_notes: sessão somente-leitura — #{parsed_notes[:entries].size} marcador(es) não gravado(s)"
       )
       content = parsed_notes[:kept].strip
     else
-      parsed_notes = BentoSelfNotes.extract(reply_message["content"])
+      parsed_notes = BentoSelfNotes.extract(tool_stripped)
       if parsed_notes[:rejected].any?
         Rails.logger.warn(
           "bento_self_notes: #{parsed_notes[:rejected].size} marcador(es) sem texto ignorado(s): " \

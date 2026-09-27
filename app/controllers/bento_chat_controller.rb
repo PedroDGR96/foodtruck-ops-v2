@@ -86,6 +86,14 @@ class BentoChatController < ApplicationController
     render json: BentoStatus.summary
   end
 
+  # Read-only orientation payload: the "onde estou" facts plus the tool
+  # manifest, so the console (and any verifier) can see where Bento believes
+  # she is without asking her.
+  def world
+    authorize :bento_chat, :status?
+    render json: BentoWorld.facts.merge("manifest" => BentoTool.manifest, "now" => Time.current.utc.iso8601)
+  end
+
   def create
     authorize :bento_chat, :create?
 
@@ -130,6 +138,7 @@ class BentoChatController < ApplicationController
 
       system_block += "\n\n#{BentoCoderDirective.content}" if covert_mode?
       system_block += "\n\n#{files_context}"
+      system_block += BentoWorld.block(mode: normalized_chat_mode)
     end
 
 
