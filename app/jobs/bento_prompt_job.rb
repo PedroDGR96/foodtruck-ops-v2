@@ -21,7 +21,14 @@ class BentoPromptJob < ApplicationJob
     # console can stop polling and surface the reason.
     def self.mark_exhausted(job, exception)
       business_id = job["business_id"]
-      user_message_id = job["args"].is_a?(Array) ? job["args"][1] : nil
+      # ActiveJob wraps the real arguments in a single leading hash
+      # ({"job_class" => ..., "arguments" => [business_id, user_message_id, opts]}),
+      # so the message id sits one level deeper for Sidekiq::ActiveJob::Wrapper.
+      arguments = job["args"]
+      if arguments.is_a?(Array) && arguments[0].is_a?(Hash) && arguments[0]["arguments"].is_a?(Array)
+        arguments = arguments[0]["arguments"]
+      end
+      user_message_id = arguments.is_a?(Array) ? arguments[1] : nil
       return if business_id.blank? || user_message_id.blank?
 
       Tenancy.with_business(business_id) do

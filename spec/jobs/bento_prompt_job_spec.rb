@@ -230,6 +230,28 @@ RSpec.describe BentoPromptJob, type: :job do
     end
   end
 
+  it "marks the prompt failed even when the args arrive ActiveJob-wrapped" do
+    user_message = tenancy do
+      BentoMessage.create!(business: business, role: "user", content: "oi", generation_status: "queued")
+    end
+    wrapped_job_payload = {
+      "business_id" => business.id,
+      "args" => [ {
+        "job_class" => "BentoPromptJob",
+        "arguments" => [ business.id, user_message.id, { "chat_mode" => "fast" } ],
+        "locale" => "pt-BR"
+      } ]
+    }
+
+    described_class.mark_exhausted(wrapped_job_payload, StandardError.new("upstream dead"))
+
+    tenancy do
+      user_message.reload
+      expect(user_message.generation_status).to eq("failed")
+      expect(user_message.generation_error).to include("upstream dead")
+    end
+  end
+
   it "skips the exhausted callback when the row or args are missing" do
     expect do
       described_class.mark_exhausted({ "business_id" => business.id, "args" => [] }, StandardError.new)
