@@ -15,7 +15,8 @@ class BentoMemoryImporter
     result = { imported: 0, skipped: 0, files: 0 }
     return result unless @dir.directory?
 
-    files = @dir.glob("*.md").sort.map { |path| [ path, signature(path), entries(path) ] }
+    now = Time.current
+    files = @dir.glob("*.md").sort.map { |path| [ path, signature(path), entries(path, now) ] }
     Tenancy.with_business(@business) do
       BentoMessage.transaction(requires_new: true) do
         files.each do |path, file_signature, parsed_entries|
@@ -49,7 +50,8 @@ class BentoMemoryImporter
     Digest::SHA256.file(path).hexdigest
   end
 
-  def entries(path)
+  def entries(path, now)
+    date = date_from_path(path)
     path.readlines.filter_map do |line|
       time = line[/\A- (\d{2}:\d{2})/, 1]
       entry = BentoDiaryLine.parse(line)
@@ -58,9 +60,19 @@ class BentoMemoryImporter
       {
         role: entry.role,
         content: entry.content,
-        created_at: Time.zone.parse("#{Date.current} #{time}")
+        # A diary file is named after its day (2026-09-27.md); stamping a
+        # late-night line with today's date at an early-morning import would
+        # push created_at into the future, drown the newest-60 window, and
+        # hide every real message from the console. Use the file's own date
+        # and never let the result drift past now. `now` is frozen once per
+        # import so same-instant clamps stay comparable for deduplication.
+        created_at: [ Time.zone.parse("#{date} #{time}"), now ].min
       }
     end
+  end
+
+  def date_from_path(path)
+    path.basename.to_s[/\A(\d{4}-\d{2}-\d{2})\.md\z/, 1].presence || Date.current.to_s
   end
 
   def duplicate?(entry)

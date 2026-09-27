@@ -67,4 +67,28 @@ RSpec.describe "Bento memory rake tasks" do
     task.reenable
     expect { task.invoke(business.id) }.to raise_error(RuntimeError, /needs a dir argument/)
   end
+
+  it "flags stranded queued/running messages past the cutoff across businesses and leaves fresh ones" do
+    b1 = create(:business)
+    b2 = create(:business)
+    [
+      [ b1, "queued", 5.hours.ago ],
+      [ b2, "running", 3.hours.ago ],
+      [ b1, "queued", 10.minutes.ago ]
+    ].each do |business, status, updated_at|
+      Tenancy.with_business(business) do
+        BentoMessage.create!(business: business, role: "user", content: "orphan-#{status}", generation_status: status)
+                    .update_column(:updated_at, updated_at)
+      end
+    end
+
+    task = Rake::Task["bento:messages:reap"]
+    task.reenable
+    expect { task.invoke(1800) }.to output(/reaped=2/).to_stdout
+
+    statuses = [ b1, b2 ].flat_map do |business|
+      Tenancy.with_business(business) { BentoMessage.order(:created_at).pluck(:generation_status) }
+    end
+    expect(statuses).to contain_exactly("failed", "failed", "queued")
+  end
 end

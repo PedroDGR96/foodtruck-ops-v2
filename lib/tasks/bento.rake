@@ -58,4 +58,25 @@ namespace :bento do
     BentoOrphanBlobPurgeJob.perform_now
     puts "bento:purge_orphans done"
   end
+
+  namespace :messages do
+    desc "Flag queued/running messages stranded by a deploy restart: rails 'bento:messages:reap[age_seconds]'"
+    task :reap, [ :age_seconds ] => :environment do |_task, args|
+      # A queued row can genuinely be mid-generation for minutes (the 27B slot
+      # picks work up late), so the cutoff must sit far past the longest single
+      # attempt (900s read timeout) plus retry backoff — never the ~30min mark.
+      age = (args[:age_seconds].presence || 7200).to_i
+      cutoff = age.seconds.ago
+      reaped = 0
+      Business.find_each do |business|
+        Tenancy.with_business(business) do
+          reaped += BentoMessage.where(generation_status: [ BentoMessage::GENERATION_QUEUED, BentoMessage::GENERATION_RUNNING ])
+                                .where(updated_at: ..cutoff)
+                                .update_all(generation_status: BentoMessage::GENERATION_FAILED,
+                                            generation_error: "job perdido (worker reiniciado em deploy) — sem job vivo")
+        end
+      end
+      puts "bento:messages:reap reaped=#{reaped} age=#{age}s cutoff=#{cutoff.iso8601}"
+    end
+  end
 end

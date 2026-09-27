@@ -57,4 +57,21 @@ RSpec.describe BentoMemoryImporter do
   it "returns zeroes for a missing directory" do
     expect(described_class.call(business, "/tmp/does-not-exist-bento-#{Process.pid}")).to eq(imported: 0, skipped: 0, files: 0)
   end
+
+  it "uses the diary file's date and never stamps a future created_at" do
+    travel_to Time.zone.parse("2026-09-27 03:55") do
+      Dir.mktmpdir do |dir|
+        File.write(File.join(dir, "2026-09-26.md"), "- 23:57 EU: ultima da noite\n")
+        File.write(File.join(dir, "2026-09-27.md"), "- 23:57 EU: noite ainda por vir\n")
+
+        described_class.call(business, dir)
+        rows = Tenancy.with_business(business) { BentoMessage.order(:created_at).to_a }
+
+        expect(rows.map { |row| [ row.content, row.created_at ] }).to eq([
+          [ "ultima da noite", Time.zone.parse("2026-09-26 23:57") ],
+          [ "noite ainda por vir", Time.zone.parse("2026-09-27 03:55") ]
+        ])
+      end
+    end
+  end
 end

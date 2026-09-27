@@ -41,7 +41,8 @@ class BentoChatController < ApplicationController
     # materialized so the view never touches a lazy relation outside tenancy.
     # System rows (injected blocks) do not count toward the ~50 rendered lines:
     # skip them first, then keep the newest 50.
-    @messages = BentoMessage.reorder(created_at: :desc, id: :desc)
+    @messages = BentoMessage.where(created_at: ..Time.current)
+                            .reorder(created_at: :desc, id: :desc)
                             .limit(HISTORY_FETCH_LIMIT)
                             .to_a
                             .reverse
@@ -57,6 +58,7 @@ class BentoChatController < ApplicationController
     authorize :bento_chat, :messages?
 
     rows = BentoMessage.where.not(role: "system")
+                       .where(created_at: ..Time.current)
                        .reorder(created_at: :desc, id: :desc)
                        .limit(HISTORY_JSON_LIMIT)
                        .to_a
