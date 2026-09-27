@@ -17,11 +17,13 @@ RSpec.describe BentoPromptJob, type: :job do
     Tenancy.with_business(business, &block)
   end
 
-  def mock_reply(content: "Olá, tudo em ordem.", model: LmStudio::DEFAULT_MODEL)
+  def mock_reply(content: "Olá, tudo em ordem.", model: LmStudio::DEFAULT_MODEL, reasoning: nil)
+    message = { "role" => "assistant", "content" => content }
+    message["reasoning_content"] = reasoning if reasoning
     {
       "id" => "mock-chatcmpl-2",
       "model" => model,
-      "choices" => [ { "message" => { "role" => "assistant", "content" => content } } ]
+      "choices" => [ { "message" => message } ]
     }
   end
 
@@ -113,6 +115,41 @@ RSpec.describe BentoPromptJob, type: :job do
 
     expect(primary.last_payload).to be_nil
     expect(spare.last_payload["model"]).to eq("qwen3.8-9b-heretic-uncensored-nvfp4")
+  end
+
+  it "falls back to reasoning_content when the model returns empty content" do
+    mock = LmStudio::MockClient.new(
+      reply: mock_reply(content: "", reasoning: "Pensei nisso com calma e a resposta é essa.")
+    )
+    LmStudio::Registry.register(:lm_studio, mock)
+    user_message = tenancy do
+      BentoMessage.create!(business: business, role: "user", content: "oi", generation_status: "queued")
+    end
+
+    run(business.id, user_message.id)
+
+    tenancy do
+      expect(user_message.reload.generation_status).to eq(BentoMessage::GENERATION_SUCCEEDED)
+      assistant = BentoMessage.where(role: "assistant").last
+      expect(assistant.content).to eq("Pensei nisso com calma e a resposta é essa.")
+    end
+  end
+
+  it "fails with a stated reason when content and reasoning_content are both empty" do
+    mock = LmStudio::MockClient.new(reply: mock_reply(content: ""))
+    LmStudio::Registry.register(:lm_studio, mock)
+    user_message = tenancy do
+      BentoMessage.create!(business: business, role: "user", content: "oi", generation_status: "queued")
+    end
+
+    run(business.id, user_message.id)
+
+    tenancy do
+      row = user_message.reload
+      expect(row.generation_status).to eq(BentoMessage::GENERATION_FAILED)
+      expect(row.generation_error).to be_present
+      expect(BentoMessage.where(role: "assistant").count).to eq(0)
+    end
   end
 
   it "does not switch an already-succeeded prompt (idempotent replay)" do

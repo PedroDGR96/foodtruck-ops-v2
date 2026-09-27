@@ -135,7 +135,7 @@ class BentoChatController < ApplicationController
       {
         model: image ? LmStudio::DEFAULT_MODEL : (params[:model].presence || "bento-mvp"),
         messages: history + [ { "role" => "user", "content" => engine_input(image, text) } ],
-        max_tokens: params[:max_tokens],
+        max_tokens: max_tokens_param,
         temperature: params[:temperature]
       },
       system_block: system_block
@@ -315,6 +315,25 @@ class BentoChatController < ApplicationController
       return nil
     end
     file
+  end
+
+  # `max_tokens` is client-supplied, and the engine is a *reasoning* model: it
+  # spends budget on `reasoning_content` before emitting any visible `content`.
+  # A small budget therefore returns a perfectly successful response whose
+  # `content` is empty — which reaches the console as "Bento went quiet". So the
+  # value is coerced and clamped here instead of being passed through raw.
+  MIN_MAX_TOKENS = 1_024
+  MAX_MAX_TOKENS = 8_192
+  DEFAULT_MAX_TOKENS = 1_600
+
+  def max_tokens_param
+    raw = params[:max_tokens]
+    return DEFAULT_MAX_TOKENS if raw.blank?
+
+    value = Integer(raw.to_s.strip, exception: false)
+    return DEFAULT_MAX_TOKENS if value.nil?
+
+    value.clamp(MIN_MAX_TOKENS, MAX_MAX_TOKENS)
   end
 
   # Content handed to the engine: plain text, or a multimodal array carrying

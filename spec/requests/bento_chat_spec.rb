@@ -333,6 +333,33 @@ RSpec.describe "BentoChat", type: :request do
       expect(enqueued_jobs.first[:args].last["chat_mode"]).to eq("smart")
     end
 
+    describe "max_tokens clamping" do
+      def enqueued_max_tokens(params)
+        post "/v1/chat/completions",
+             params: { model: "bento-mvp", messages: [ { role: "user", content: "oi" } ] }.merge(params),
+             as: :json
+        enqueued_jobs.last[:args].last["payload"]["max_tokens"]
+      end
+
+      it "raises a too-small budget to the floor so reasoning models still answer" do
+        login_as owner, scope: :user
+        expect(enqueued_max_tokens({ max_tokens: 8 })).to eq(1024)
+      end
+
+      it "caps an absurdly large budget" do
+        login_as owner, scope: :user
+        expect(enqueued_max_tokens({ max_tokens: 10_000_000 })).to eq(8192)
+      end
+
+      it "defaults a missing, blank, or non-numeric budget instead of passing it through" do
+        login_as owner, scope: :user
+        expect(enqueued_max_tokens({})).to eq(1600)
+        expect(enqueued_max_tokens({ max_tokens: "" })).to eq(1600)
+        expect(enqueued_max_tokens({ max_tokens: "banana" })).to eq(1600)
+        expect(enqueued_max_tokens({ max_tokens: -5 })).to eq(1024)
+      end
+    end
+
     it "preserves an explicit fast mode in the enqueued prompt job" do
       mock = LmStudio::MockClient.new
       LmStudio::Registry.register(:lm_studio, mock)
@@ -620,7 +647,7 @@ RSpec.describe "BentoChat", type: :request do
       end
     end
 
-    it "succeeds with no assistant when the upstream body is not a completion JSON object" do
+    it "fails with a stated reason when the upstream body is not a completion JSON object" do
       mock = LmStudio::MockClient.new(reply: "engines says: later", status: 200)
       LmStudio::Registry.register(:lm_studio, mock)
       login_as owner, scope: :user
@@ -635,7 +662,11 @@ RSpec.describe "BentoChat", type: :request do
 
       tenancy do
         user_row = BentoMessage.where(role: "user").order(:created_at).last
-        expect(user_row.generation_status).to eq("succeeded")
+        # A body with no usable completion produced no assistant row, so
+        # reporting "succeeded" here is what made Bento look like she had gone
+        # quiet. It must surface as a failure with a reason instead.
+        expect(user_row.generation_status).to eq("failed")
+        expect(user_row.generation_error).to be_present
         expect(BentoMessage.where(role: "assistant")).to be_empty
       end
     end

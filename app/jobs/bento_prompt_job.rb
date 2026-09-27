@@ -77,8 +77,16 @@ class BentoPromptJob < ApplicationJob
   def process_reply(user_message, reply)
     if reply.success?
       assistant = persist_assistant(user_message, reply)
+      # A nil assistant means the model produced nothing visible — e.g. the
+      # whole token budget went into `reasoning_content`. Marking that
+      # "succeeded" is what made Bento look like she had gone quiet, so it is
+      # a failure with a stated reason instead.
+      if assistant.nil?
+        return fail_non_retryable(user_message, reply)
+      end
+
       user_message.update!(generation_status: BentoMessage::GENERATION_SUCCEEDED)
-      SpeakJob.perform_later(assistant.content) if assistant && ENV["TTS_ENABLED"].present?
+      SpeakJob.perform_later(assistant.content) if ENV["TTS_ENABLED"].present?
       return
     end
 
@@ -88,8 +96,12 @@ class BentoPromptJob < ApplicationJob
   end
 
   def fail_non_retryable(user_message, reply)
-    user_message.update!(generation_status: BentoMessage::GENERATION_FAILED,
-                         generation_error: "upstream HTTP #{reply.status}: #{reply_body_snippet(reply)}")
+    reason = if reply.success?
+      "resposta vazia do modelo (orçamento de tokens consumido em raciocínio)"
+    else
+      "upstream HTTP #{reply.status}: #{reply_body_snippet(reply)}"
+    end
+    user_message.update!(generation_status: BentoMessage::GENERATION_FAILED, generation_error: reason)
   end
 
   def retryable_status?(status)
@@ -135,6 +147,17 @@ class BentoPromptJob < ApplicationJob
       end
 
       content = parsed_notes[:kept].strip
+    end
+
+    # A reasoning model can spend the entire token budget before emitting any
+    # visible `content`. Falling back to the reasoning text turns a silent empty
+    # reply into a real answer; when both are blank the row is failed instead.
+    if content.blank?
+      reasoning = reply_message["reasoning_content"].to_s.strip
+      if reasoning.present?
+        content = reasoning
+        Rails.logger.info("bento_prompt_job: content vazio — usando reasoning_content como resposta visível")
+      end
     end
     return if content.blank?
 

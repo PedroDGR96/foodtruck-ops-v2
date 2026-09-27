@@ -14,6 +14,43 @@ import { Controller } from "@hotwired/stimulus"
 //   /som           — speak a test phrase to verify the audio path
 // Assistant replies may carry an `@file:name` / `@fim` block; the client
 // downloads the produced file and clips the block out of display and speech.
+//
+// SEAM MAP (documented 2026-09-27; the file is intentionally still ONE
+// Stimulus controller — see below for why it was NOT split yet):
+//   Core/chat loop .... connect/disconnect, send/postMessage/completionsBody,
+//                        runCommand, mode/line lock, renderRow/appendLine,
+//                        scheduleReconcile/syncNow/forceSync + progress bar
+//   Call ............... setCallState/setCallPhase/toggleCall/dismissCall/
+//                        stopCall/toggleCallMute + Escape/outside coordinators
+//                        (dismissTransientMenus/dismissMenus, panicStop)
+//   House Listening .... loadHouse*/setHouseMode/configureHouseListening/
+//                        setHouseState/toggleHouseListening/scanHouseAudio/
+//                        start+finishHouseUtterance/newHouseRecorder/
+//                        normalizeHouseToken/stripWakeWord/stopHouseListening
+//   Sound/TTS .......... loadSound*/setSoundState/toggleSound/toggleSoundMute/
+//                        setSoundVolume/testSound/playLastResponse/
+//                        toneWavDataUrl/stopTestTone/stopAudioSource/stopSpeaking
+//   Camera + Auto-look . toggleCamera/stopCamera/captureSnapshot/setCameraActive/
+//                        requestLook/toggleAutoLook/scheduleAutoLook/
+//                        clearAutoLook*/setLookCountdown + paste/attach image
+//   Bento-eyes ......... loadEyesInterval/setEyesInterval/toggleEyes/
+//                        scheduleEyesSample/eyesLuminance/eyesDiff/eyesBlend/
+//                        eyesFrameBlob/stopEyes/setEyesState + eyes report
+//   History/Stealth .... loadStealthMode/toggleStealthMode/setStealthState/
+//                        applyHistoryVisibility/invalidateHistoryRequests/
+//                        clearVisibleHistory/mergeLatestHistory
+//   Mic/file-share ..... pickFileToShare/toggleAudio/toggleRecording/
+//                        stopRecording/cancelRecording/releaseRecordingStream/
+//                        verifyAudio/attachFileBlock/extractFileBlock/saveDownload
+// WHY NOT SPLIT YET: (1) every spec/javascript/*.test.mjs loads THIS file path
+// and vm-evals it as a single class (`Controller.prototype.<method>`), so any
+// moved method or added `import` line breaks all 91 tests UNCHANGED — the brief
+// forbids editing tests; (2) console.html.erb binds 30 `bento-chat#action`
+// handlers to this one controller id, and the brief forbids view edits, so new
+// controller ids would have no wiring; (3) panicStop/dismissTransientMenus/send
+// share AbortControllers, generations, streams and timers across all seams, so
+// ownership transfer needs the test harness + view migration first. Safe first
+// step: migrate the JS specs to import seam modules, then split seam by seam.
 export default class extends Controller {
   static targets = ["log", "form", "input", "attach", "mic", "mode", "camera", "cameraPanel", "cameraPreview", "cameraSnapshot", "cameraClose", "audioToggle", "callIndicator", "lookRequest", "lookCountdown", "autoLook", "autoLookInterval", "soundToggle", "soundMute", "soundVolume", "soundState", "soundTest", "soundMenu", "soundMenuSummary", "playResponse", "callButton", "callPanel", "callState", "callRecording", "callListening", "callSpeaking", "callMute", "callStop", "callHear", "callClose", "clearHistory", "stealthToggle", "houseMode", "houseWakeWord", "houseVadThreshold", "houseSilence", "houseStart", "houseState", "houseIndicator", "housePanic", "houseMenu", "houseMenuSummary", "houseMenuLabel", "closeMenus", "eyesToggle", "eyesIndicator", "eyesInterval", "eyesMenu", "eyesMenuSummary", "eyesState", "eyesReport", "progressBar", "progressText", "progressFill"]
 
