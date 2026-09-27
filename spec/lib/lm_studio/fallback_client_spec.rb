@@ -126,6 +126,31 @@ RSpec.describe LmStudio::FallbackClient do
     expect(second.last_payload["model"]).to eq("second")
   end
 
+  it "continues to the second spare when the first spare answers 503 (busy slot)" do
+    first = stub_client(status: 503, reply: { "error" => "no slot available" })
+    second = stub_client(status: 200)
+    client = described_class.new(
+      primary: stub_client(status: 502),
+      spares: [ { model: "first", client: first }, { model: "second", client: second } ]
+    )
+
+    reply = client.chat(text_payload)
+
+    expect(reply.status).to eq(200)
+    expect(first.last_payload["model"]).to eq("first")
+    expect(second.last_payload["model"]).to eq("second")
+  end
+
+  it "treats a 503 from the primary as retryable and falls back to a spare" do
+    spare = stub_client(status: 200)
+    client = described_class.new(primary: stub_client(status: 503), spares: [ { model: "spare", client: spare } ])
+
+    reply = client.chat(text_payload)
+
+    expect(reply.status).to eq(200)
+    expect(spare.last_payload["model"]).to eq("spare")
+  end
+
   it "preserves a terminal 429 body and status after the full chain fails" do
     first = stub_client(status: 429, reply: { "error" => "first 429" })
     second = stub_client(status: 429, reply: { "error" => "final 429" })
