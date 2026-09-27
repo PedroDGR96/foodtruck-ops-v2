@@ -24,6 +24,25 @@ namespace :bento do
       result = BentoMemoryImportJob.perform_now(args.fetch(:business_id), args.fetch(:dir))
       puts "bento:memory:import imported=#{result[:imported]} skipped=#{result[:skipped]}"
     end
+
+    desc "Bidirectional bridge (export then import): rails 'bento:memory:sync[business_id,dir]'"
+    task :sync, [ :business_id, :dir ] => :environment do |_task, args|
+      business = Business.find_by(id: args[:business_id])
+      raise "bento:memory:sync needs a business_id (Business.find_by(id: ...)) found nothing for #{args[:business_id].inspect}" unless business
+
+      dir = args[:dir].presence
+      dir ||= File.join(ENV["BENTO_RUNTIME_DIR"].to_s, "memory") if ENV["BENTO_RUNTIME_DIR"].present?
+      if dir.blank?
+        raise "bento:memory:sync needs a dir argument or BENTO_RUNTIME_DIR (dir=#{dir.inspect})"
+      end
+
+      dir = File.expand_path(dir)
+      raise "bento:memory:sync dir does not exist: #{dir}" unless File.directory?(dir)
+
+      exported = BentoMemoryExportJob.perform_now(business.id, dir)
+      imported = BentoMemoryImportJob.perform_now(business.id, dir)
+      puts "bento:memory:sync exported=#{exported[:exported]} imported=#{imported[:imported]} files=#{exported[:files]}/#{imported[:files]} (dir=#{dir})"
+    end
   end
 
   desc "Sync canonical identity files into a runtime directory: rails 'bento:sync_identity[runtime_dir]'"

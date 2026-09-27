@@ -364,7 +364,7 @@ CREATE TABLE public.users (
     active boolean DEFAULT true NOT NULL,
     covert_mode boolean DEFAULT false NOT NULL,
     read_only boolean DEFAULT false NOT NULL,
-    CONSTRAINT users_role_is_valid CHECK (((role)::text = ANY ((ARRAY['owner'::character varying, 'cashier'::character varying, 'kitchen'::character varying])::text[])))
+    CONSTRAINT users_role_is_valid CHECK (((role)::text = ANY (ARRAY[('owner'::character varying)::text, ('cashier'::character varying)::text, ('kitchen'::character varying)::text])))
 );
 
 
