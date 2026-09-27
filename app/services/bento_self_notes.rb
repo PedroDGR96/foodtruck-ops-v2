@@ -133,6 +133,11 @@ class BentoSelfNotes
       content = read
       archive = File.exist?(archive_path) ? File.read(archive_path, encoding: "UTF-8") : ""
       {
+        # A silently-missing notes directory used to report count 0 forever,
+        # which is indistinguishable from "she has written nothing" and hid a
+        # real path mismatch. The truth belongs in the status line Bento reads.
+        missing: !File.exist?(path) && content.empty?,
+        path: path.to_s,
         count: content.lines.count { |line| line.match?(/\A\s*-\s+/) },
         bytes: content.bytesize,
         cap_bytes: MAX_FILE_LENGTH,

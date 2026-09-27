@@ -38,6 +38,10 @@ class BentoStatus
       "missing" => missing.map { |target| "#{target[:model]}@#{target[:host]}" },
       "pending" => pending_count,
       "self_notes" => {
+        # Surfaced so a misconfigured notes path is visible in the status line
+        # Bento herself reads, instead of a calm and completely false zero.
+        "missing" => self_notes[:missing],
+        "path" => self_notes[:path],
         "count" => self_notes[:count],
         "bytes" => self_notes[:bytes],
         "cap_bytes" => self_notes[:cap_bytes],
