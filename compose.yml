@@ -32,9 +32,12 @@ x-host-env: &host-env
   TTS_PT_M_URL: http://127.0.0.1:8125/synthesize
   TTS_EN_M_URL: http://127.0.0.1:8126/synthesize
   BENTO_FEMALE_EMAILS: ${BENTO_FEMALE_EMAILS:-}
-  # Runtime directory (canonical memory diaries + identity) shared with the road
-  # daemon on the host; the sync/export/import/identity rake tasks point here.
-  BENTO_RUNTIME_DIR: /runtime
+  # Notes/memory runtime dir. Left at the code default (config/bento, inside the
+  # bind-mounted repo) so the writer and the reader can never disagree about
+  # where Bento's beliefs live. Pointing this at the host build vault (/runtime)
+  # silently relocated her beliefs next to .bento-key/.bento-pass and out of
+  # the app's reach — the two sides stopped seeing the same file.
+  # BENTO_RUNTIME_DIR: /path/outside/the/repo   # only if it is a real data dir
 
 x-rails: &rails
   build:
