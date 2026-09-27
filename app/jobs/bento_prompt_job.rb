@@ -49,9 +49,11 @@ class BentoPromptJob < ApplicationJob
     Tenancy.with_business(business_id) do
       run(user_message_id, options)
     rescue StandardError => e
-      # The row is missing or the upstream has permanently refused the
-      # payload; the row is already `failed` when applicable. Completing
-      # quietly keeps Sidekiq from retrying a job with nothing left to do.
+      # Terminal statuses (already succeeded/failed) and permanent upstream
+      # refusals complete quietly  — the row is already `failed` when
+      # applicable, so Sidekiq must not retry a job with nothing left to do.
+      # A row that simply is not committed yet raises inside `run` instead,
+      # where Sidekiq's backoff gives the requesting request time to finish.
       retry_signal = e
     end
     raise retry_signal if retry_signal
@@ -61,7 +63,14 @@ class BentoPromptJob < ApplicationJob
 
   def run(user_message_id, options)
     user_message = BentoMessage.where(id: user_message_id).first
-    return unless user_message
+    # A missing row here is, in practice, the millisecond window in which the
+    # requesting controller's own tenancy transaction (which wraps create!)
+    # has not committed yet. Silently completing used to lose the prompt in
+    # that window — a user message parked forever in `queued`. Raising makes
+    # Sidekiq's backoff re-run the job once the row is committed and visible;
+    # a genuinely deleted row simply exhausts the retries and mark_exhausted
+    # no-ops on it.
+    raise StandardError, "BentoMessage #{user_message_id} ainda não visível (commit em curso) — reprocessar" unless user_message
 
     return if [ BentoMessage::GENERATION_SUCCEEDED, BentoMessage::GENERATION_FAILED ].include?(user_message.generation_status)
 

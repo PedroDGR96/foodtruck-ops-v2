@@ -200,10 +200,19 @@ RSpec.describe BentoPromptJob, type: :job do
     end
   end
 
-  it "ignores a prompt row that no longer exists" do
+  it "retries, instead of silently dropping, a prompt row not yet visible (web-commit race)" do
     LmStudio::Registry.register(:lm_studio, LmStudio::MockClient.new)
 
-    expect { run(business.id, "00000000-0000-0000-0000-000000000000") }.not_to raise_error
+    expect { run(business.id, "00000000-0000-0000-0000-000000000000") }
+      .to raise_error(StandardError, /ainda não visível/)
+  end
+
+  it "no-ops the exhausted callback when the prompt row itself is gone" do
+    job_payload = { "business_id" => business.id,
+                    "args" => [ business.id, "00000000-0000-0000-0000-000000000000", {} ] }
+
+    expect { described_class.mark_exhausted(job_payload, StandardError.new("boom up")) }
+      .not_to raise_error
   end
 
   it "marks the prompt failed when Sidekiq gives up on the retries" do
