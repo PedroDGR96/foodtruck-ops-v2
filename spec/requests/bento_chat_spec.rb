@@ -346,17 +346,31 @@ RSpec.describe "BentoChat", type: :request do
         expect(enqueued_max_tokens({ max_tokens: 8 })).to eq(1024)
       end
 
+      # CHANGED 2026-09-28 with the output budget. These now assert against the
+      # constants rather than hard-coded numbers, so the contract and the spec
+      # cannot drift apart again.
       it "caps an absurdly large budget" do
         login_as owner, scope: :user
-        expect(enqueued_max_tokens({ max_tokens: 10_000_000 })).to eq(8192)
+        expect(enqueued_max_tokens({ max_tokens: 10_000_000 })).to eq(BentoChatController::MAX_MAX_TOKENS)
+      end
+
+      it "gives the default budget real headroom over the old 1_600 ceiling" do
+        expect(BentoChatController::DEFAULT_MAX_TOKENS).to eq(16_000)
+      end
+
+      it "never clips a client asking for the default" do
+        login_as owner, scope: :user
+        expect(enqueued_max_tokens({ max_tokens: BentoChatController::DEFAULT_MAX_TOKENS }))
+          .to eq(BentoChatController::DEFAULT_MAX_TOKENS)
       end
 
       it "defaults a missing, blank, or non-numeric budget instead of passing it through" do
         login_as owner, scope: :user
-        expect(enqueued_max_tokens({})).to eq(1600)
-        expect(enqueued_max_tokens({ max_tokens: "" })).to eq(1600)
-        expect(enqueued_max_tokens({ max_tokens: "banana" })).to eq(1600)
-        expect(enqueued_max_tokens({ max_tokens: -5 })).to eq(1024)
+        d = BentoChatController::DEFAULT_MAX_TOKENS
+        expect(enqueued_max_tokens({})).to eq(d)
+        expect(enqueued_max_tokens({ max_tokens: "" })).to eq(d)
+        expect(enqueued_max_tokens({ max_tokens: "banana" })).to eq(d)
+        expect(enqueued_max_tokens({ max_tokens: -5 })).to eq(BentoChatController::MIN_MAX_TOKENS)
       end
     end
 

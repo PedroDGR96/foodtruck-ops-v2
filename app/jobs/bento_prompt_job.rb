@@ -148,11 +148,28 @@ class BentoPromptJob < ApplicationJob
 
   def process_reply(user_message, reply, payload: nil)
     if reply.success?
+      # A reply can be "successful" and still unusable in two ways:
+      #   - nothing visible came back, because the whole budget went to reasoning
+      #   - content came back but was cut off, because the budget ran out mid-answer
+      # The second case was invisible before: the retry only ever looked for EMPTY
+      # content, so a reply chopped mid-sentence shipped as-is. `finish_reason` is
+      # the engine telling us the allowance was the reason it stopped.
+      #
+      # Retry BEFORE persisting. persist_assistant is idempotent and returns the
+      # existing row, so persisting a chopped answer first would make its own
+      # replacement impossible.
+      if truncated_by_budget?(reply) && payload
+        retry_reply = retry_with_more_budget(payload)
+        if retry_reply&.success? && !truncated_by_budget?(retry_reply)
+          # One retry with real headroom is the honest fix; substituting the
+          # reasoning text would show Bento's private thinking as her answer.
+          return process_reply(user_message, retry_reply)
+        end
+      end
+
       assistant = persist_assistant(user_message, reply)
       if assistant.nil?
-        # Nothing visible came back — the budget was spent on reasoning. One
-        # retry with real headroom is the honest fix; substituting the
-        # reasoning text would show Bento's private thinking as her answer.
+        # Nothing visible came back — the budget was spent on reasoning.
         retry_reply = retry_with_more_budget(payload) if payload
         return process_reply(user_message, retry_reply) if retry_reply && retry_reply.success?
       end
@@ -176,9 +193,21 @@ class BentoPromptJob < ApplicationJob
 
   # Re-asks the engine once with a much larger budget. Reasoning models emit
   # `reasoning_content` first; when that eats the whole allowance the visible
-  # `content` is empty. Doubling-plus gives the answer room to land. Returns
-  # nil when there is nothing to retry, so the caller keeps the original reply.
-  EMPTY_RETRY_BUDGET = 8_192
+  # `content` is empty, and when it merely fills it the answer is chopped
+  # mid-sentence. The floor sits above DEFAULT_MAX_TOKENS (16_000) so a retry is
+  # always a real increase and never a no-op. Returns nil when there is nothing
+  # to retry, so the caller keeps the original reply.
+  EMPTY_RETRY_BUDGET = 24_000
+
+  # True when the engine stopped because it ran out of allowance rather than
+  # because it finished. `finish_reason` is "length" in that case; a clean stop is
+  # "stop". Absent or unparseable is treated as NOT truncated, so a change in the
+  # engine's response shape can never cause a pointless retry.
+  def truncated_by_budget?(reply)
+    return false unless reply.body.is_a?(Hash)
+
+    reply.body.dig("choices", 0, "finish_reason") == "length"
+  end
 
   def retry_with_more_budget(payload)
     return nil if payload.blank?

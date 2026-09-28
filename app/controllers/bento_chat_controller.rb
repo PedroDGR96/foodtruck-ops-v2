@@ -352,9 +352,15 @@ class BentoChatController < ApplicationController
   # A small budget therefore returns a perfectly successful response whose
   # `content` is empty — which reaches the console as "Bento went quiet". So the
   # value is coerced and clamped here instead of being passed through raw.
+  # Raised 2026-09-28. She reasons before answering, and reasoning is paid for
+  # out of the same allowance as the answer. At 1_600 she reached the ceiling —
+  # p50 reply was 281 tokens but the observed max was exactly 1_600 — and shipped
+  # answers chopped mid-sentence. `max_tokens` is a ceiling, not a cost: at a
+  # p50 of 281 she still writes 281 under a 16k budget. The clamp sits above the
+  # default so a client asking for the default is not silently clipped.
   MIN_MAX_TOKENS = 1_024
-  MAX_MAX_TOKENS = 8_192
-  DEFAULT_MAX_TOKENS = 1_600
+  MAX_MAX_TOKENS = 24_000
+  DEFAULT_MAX_TOKENS = 16_000
 
   def max_tokens_param
     raw = params[:max_tokens]
