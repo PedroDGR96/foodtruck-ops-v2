@@ -509,15 +509,20 @@ RSpec.describe "BentoChat", type: :request do
       expect(payload[:model]).to eq("qwen3.8-27b-uncensored-hauhaucs-aggressive-mtp")
       expect(payload[:max_tokens]).to eq(1600)
       expect(payload[:temperature]).to eq(0.85)
-      expect(payload[:messages].length).to eq(3)
-      expect(payload[:messages].first[:role]).to eq("system")
-      expect(payload[:messages].first[:content]).to include("===== MEMÓRIA — o que nós somos =====")
-      expect(payload[:messages].first[:content]).to include("EU: ontem pedi resumo do deploy")
-      expect(payload[:messages].first[:content]).not_to include("MODO COBERTO")
-      # Bounded window (oldest first), then the current user message last; the
-      # just-saved request row is excluded from history so it appears once.
-      expect(payload[:messages][1]).to eq({ role: "user", content: "ontem pedi resumo do deploy" })
-      expect(payload[:messages].last).to eq({ role: "user", content: "oi bento" })
+        expect(payload[:messages].length).to eq(4)
+        expect(payload[:messages].first[:role]).to eq("system")
+        expect(payload[:messages].first[:content]).to include("===== MEMÓRIA — o que nós somos =====")
+        expect(payload[:messages].first[:content]).to include("EU: ontem pedi resumo do deploy")
+        expect(payload[:messages].first[:content]).not_to include("MODO COBERTO")
+        # Bounded window (oldest first), then the current user message last; the
+        # just-saved request row is excluded from history so it appears once.
+        expect(payload[:messages][1]).to eq({ role: "user", content: "ontem pedi resumo do deploy" })
+        expect(payload[:messages].last).to eq({ role: "user", content: "oi bento" })
+        # The volatile status line is its own system message immediately before the
+        # new user message, so [system block + history] stays a cacheable prefix.
+        expect(payload[:messages][-2][:role]).to eq("system")
+        expect(payload[:messages][-2][:content]).to include("LINHA DE STATUS")
+        expect(payload[:messages].first[:content]).not_to include("LINHA DE STATUS")
       contents = payload[:messages][1..].map { |message| message["content"] || message[:content] }
       expect(contents.count("oi bento")).to eq(1)
       # TTS_ENABLED is unset here, so no speech job may be enqueued.
@@ -1418,11 +1423,14 @@ RSpec.describe "BentoChat", type: :request do
 
       # Own fresh identity, not the shared soul/memory block.
       expect(system).to include("CONTEXTO INICIAL DO MÓDULO COBERTO")
-      # No verbatim shared thread: system + the new user message only.
-      contents = payload[:messages].map { |message| message[:content] || message["content"] }
-      expect(payload[:messages].length).to eq(2)
-      expect(contents).not_to include("ontem pedi resumo do deploy")
-      expect(contents).not_to include("resposta de ontem")
+        # No verbatim shared thread: own system block, the status line, and the
+        # new user message only. The status is volatile and therefore sits last
+        # (just before the new message) rather than inside the system block.
+        contents = payload[:messages].map { |message| message[:content] || message["content"] }
+        expect(payload[:messages].length).to eq(3)
+        expect(contents).not_to include("ontem pedi resumo do deploy")
+        expect(contents).not_to include("resposta de ontem")
+        expect(payload[:messages][-2][:content]).to include("LINHA DE STATUS")
       # Memory is still reachable through the archive digest.
       expect(system).to include("===== ARQUIVO — sessões anteriores =====")
       expect(system).to include("EU: ontem pedi resumo do deploy")

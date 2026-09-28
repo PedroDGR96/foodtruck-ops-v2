@@ -152,7 +152,7 @@ RSpec.describe LmStudio::RequestBuilder do
       { "role" => "user", "content" => "pergunta um" },
       { "role" => "assistant", "content" => "resposta um" }
     ]
-    big_system = (["alma"] * 400).join(" ") # stand-in for the ~6k-token block
+    big_system = ([ "alma" ] * 400).join(" ") # stand-in for the ~6k-token block
 
     turn_one = described_class.build(
       { "messages" => history + [ { "role" => "user", "content" => "segunda pergunta" } ] },
