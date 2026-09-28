@@ -128,7 +128,16 @@ class BentoStatus
     targets = probe_targets
     ups = Array.new(targets.size, false)
     targets.each_index.map do |i|
-      Thread.new { ups[i] = @prober.call(targets[i][:host]) ? true : false }
+      # A prober that RAISES must not take the chat page down with it, and must
+      # not abandon the threads we have not joined yet. Thread#join re-raises
+      # whatever killed the thread, so the rescue has to live inside the thread,
+      # not around the join. Every prober is independent, so one dead host
+      # reading false is a complete and truthful answer.
+      Thread.new do
+        ups[i] = @prober.call(targets[i][:host]) ? true : false
+      rescue StandardError
+        ups[i] = false
+      end
     end.each { |thread| thread.join(PROBE_TIMEOUT + 1) }
     targets.each_with_index.map { |target, i| target.merge(up: ups[i]) }
   end

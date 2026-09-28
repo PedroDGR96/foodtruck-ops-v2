@@ -111,6 +111,38 @@ RSpec.describe BentoTool::WebSearch do
     expect(stale.attempts[:ddg].detail).to include("formato")
   end
 
+  # REGRESSION 2026-07-28. A marker used to be treated as proof of a block on
+  # its own, checked before the body was parsed at all. So an ordinary results
+  # page that merely mentioned a captcha lost every result and Bento was told
+  # the engine had refused her -- when captcha was the topic.
+  it "não descarta resultados só porque a página menciona um marcador de bloqueio" do
+    # Real DDG Lite markup, two genuine results, one of which is ABOUT captchas.
+    html = <<~HTML
+      <td>
+        <a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexemplo.org%2Fcaptcha&amp;rut=abc" class='result-link'>Como funcionam os captchas</a>
+        <td class='result-snippet'>Um guia.</td>
+      </td>
+      <td>
+        <a rel="nofollow" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexemplo.org%2F2&amp;rut=def" class='result-link'>Outro resultado real</a>
+        <td class='result-snippet'>Outro.</td>
+      </td>
+    HTML
+    transport = ->(_uri) { Struct.new(:code, :body).new("200", html) }
+    outcome = described_class.call("captcha", transport: transport)
+
+    expect(outcome.results.size).to eq(2)
+    expect(outcome.attempts[:ddg].status).to eq(:ok)
+  end
+
+  it "ainda trata o marcador como bloqueio quando não há mesmo resultados" do
+    challenge = "<html><body>Are you a robot? captcha challenge-form</body></html>"
+    transport = ->(_uri) { Struct.new(:code, :body).new("200", challenge) }
+    outcome = described_class.call("q", transport: transport)
+
+    expect(outcome.results).to eq([])
+    expect(outcome.attempts[:ddg].status).to eq(:blocked)
+  end
+
   it "distingue um bloqueio anti-bot de uma busca vazia" do
     challenge = "<html><body>Are you a robot? captcha</body></html>"
     transport = ->(_uri) { Struct.new(:code, :body).new("200", challenge) }

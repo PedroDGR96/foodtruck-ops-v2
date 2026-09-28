@@ -26,6 +26,11 @@ RSpec.describe BentoStatus do
     described_class.new(prober: prober_for(results))
   end
 
+  def status_targets
+    described_class.new(prober: ->(_h) { true })
+                   .send(:probe_targets).map { |t| t[:host] }
+  end
+
   describe "#line" do
     it "reports build, upstream reachability and an idle terminal without off-markers" do
       stub_const("BentoBuild::SHA", "abc1234")
@@ -130,6 +135,31 @@ RSpec.describe BentoStatus do
         described_class.new(prober: prober).summary(force: true)
         expect(calls).to eq(6)
       end
+    end
+
+    # REGRESSION 2026-07-28. Thread#join re-raises whatever killed the thread, so
+    # a prober that raised aborted the whole status render AND left the remaining
+    # probes unjoined. The status line is on the chat render path; one bad host
+    # must not take the page down.
+    it "um prober que levanta não derruba os restantes nem a página" do
+      # Discover the real targets rather than hardcoding hosts: the primary is
+      # host.docker.internal:8000 in CI and localhost:1234 elsewhere.
+      targets = status_targets
+      doomed = targets.find { |h| h.include?(".85") } || targets.last
+      seen = []
+      lock = Mutex.new
+      prober = lambda do |host|
+        raise "probe exploded" if host == doomed
+        lock.synchronize { seen << host }
+        true
+      end
+      status = described_class.new(prober: prober)
+
+      payload = Tenancy.with_business(business) { status.summary }
+
+      expect(payload["up"]).to eq("2/3")
+      expect(payload["missing"]).to eq([ "qwen3.8-9b-heretic-uncensored-nvfp4@#{doomed}" ])
+      expect(seen).to match_array(targets - [ doomed ])
     end
 
     it "probes the whole chain concurrently instead of one host after another" do

@@ -71,6 +71,11 @@ class BentoTool
       html = html_for(source, query, transport)
       results = source == :bing ? parse_bing(html) : parse_ddg(html)
 
+      # Only now, with nothing to show, does a marker mean we were refused.
+      if results.empty? && (marker = block_marker_in(html))
+        raise BlockedError, "o buscador recusou-me (marcador #{marker.inspect}) — anti-bot, não é falta de resultados"
+      end
+
       if results.empty? && html.length >= MIN_PARSABLE_BYTES
         Attempt.new(status: :unparsed,
                     detail: "a página veio com #{html.length} bytes e zero links bateram — " \
@@ -104,12 +109,17 @@ class BentoTool
       code = response.code.to_i
       raise FetchError.new("o buscador respondeu HTTP #{code}", code: code) unless code.between?(200, 299)
 
-      body = response.body.to_s.encode("UTF-8", invalid: :replace, undef: :replace)
-      lowered = body.downcase
-      marker = BLOCK_MARKERS.find { |m| lowered.include?(m) }
-      raise BlockedError, "o buscador recusou-me (marcador #{marker.inspect}) — anti-bot, não é falta de resultados" if marker
+      response.body.to_s.encode("UTF-8", invalid: :replace, undef: :replace)
+    end
 
-      body
+    # A block marker only means "refused" when we ALSO came back with nothing to
+    # show for it. The first version raised on the marker alone, before parsing,
+    # so an ordinary results page that merely mentioned a captcha lost every
+    # result and Bento was told the engine had refused her -- when captcha was
+    # the topic. Markers are evidence, not proof; results are the proof.
+    def self.block_marker_in(html)
+      lowered = html.downcase
+      BLOCK_MARKERS.find { |m| lowered.include?(m) }
     end
 
     def self.default_transport
