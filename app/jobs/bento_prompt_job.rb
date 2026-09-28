@@ -247,6 +247,14 @@ class BentoPromptJob < ApplicationJob
     reply_message = reply.body.dig("choices", 0, "message") if reply.body.is_a?(Hash)
     return unless reply_message
 
+    # She has spoken. From here the open memory window is simply a window, and a
+    # notice that kept repeating would be a nag in the region of the prompt she
+    # reads most carefully. Consuming here -- not at render time -- means a
+    # 502 before she answered could not silently swallow it.
+    if BentoNotice.consume_on_reply!
+      Rails.logger.info("bento_notice: one-shot notice delivered and retired")
+    end
+
     # Leftover @tool markers that were never executed (ran out of rounds) must
     # not reach the console; the kept text is what the reply really said.
     parsed_content = BentoTool.parse(reply_message["content"])

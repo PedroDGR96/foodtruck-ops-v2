@@ -156,9 +156,15 @@ class BentoChatController < ApplicationController
       # existing "archive still reachable" example.
       archive = recall
 
+      # A pending one-shot notice rides here too -- at the END, where she reads
+      # what is current. It is removed by BentoNotice once she has actually
+      # replied, not when it is rendered, so a 502 cannot silently eat it.
+      notice = BentoNotice.pending? ? "===== AVISO =====\n#{BentoNotice.peek}" : nil
+
       status_line = [ BentoSystemBlock::RUNTIME_SEPARATOR + BentoStatus.line,
                      BentoWorld.clock,
-                     recall_block ].compact.join("\n").presence
+                     recall_block,
+                     notice ].compact.join("\n").presence
 
     if testing_profile?
       system_block = BentoTestingSystem.build
