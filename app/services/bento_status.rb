@@ -8,6 +8,7 @@
 class BentoStatus
   PROBE_TIMEOUT = 1.5
   CACHE_TTL = 15
+  CACHE_MUTEX = Mutex.new
 
   def self.line
     new.line
@@ -70,10 +71,35 @@ class BentoStatus
     "── #{parts.join(" · ")}"
   end
 
-  # Clears the cached probe results (used by specs between examples).
+  # The cache lives on the CLASS, not the instance. Every entry point above
+  # (BentoStatus.line, .summary) builds a throwaway `new`, so an instance-level
+  # cache was thrown away the instant it was filled and the 15s TTL never
+  # actually saved a single probe. The mutex is what makes the class-level
+  # cache safe under Puma's threads.
   def self.reset_probes!
-    @probes_cache = nil
-    @probes_expires_at = nil
+    CACHE_MUTEX.synchronize do
+      @probes_cache = nil
+      @probes_expires_at = nil
+    end
+  end
+
+  def self.cached_probes(force:)
+    CACHE_MUTEX.synchronize do
+      fresh = @probes_cache && @probes_expires_at && monotonic <= @probes_expires_at
+      force || !fresh ? nil : @probes_cache
+    end
+  end
+
+  def self.store_probes(value)
+    CACHE_MUTEX.synchronize do
+      @probes_cache = value
+      @probes_expires_at = monotonic + CACHE_TTL
+    end
+    value
+  end
+
+  def self.monotonic
+    Process.clock_gettime(Process::CLOCK_MONOTONIC)
   end
 
   # Ask a single upstream host whether it serves /v1/models, quietly.
@@ -90,13 +116,21 @@ class BentoStatus
   private
 
   def probes(force: false)
-    if force || @probes_expires_at.nil? || monotonic > @probes_expires_at
-      @probes_cache = probe_targets.map do |target|
-        target.merge(up: @prober.call(target[:host]))
-      end
-      @probes_expires_at = monotonic + CACHE_TTL
-    end
-    @probes_cache
+    self.class.cached_probes(force: force) || self.class.store_probes(run_probes)
+  end
+
+  # Probes run concurrently. PROBE_TIMEOUT is 1.5s per host and this sits on the
+  # chat render path, so a fully-down chain used to block the page for
+  # 1.5s x (number of upstreams) before anything drew. Concurrently the whole
+  # chain costs about one timeout. `ups` is pre-filled with false so a prober
+  # that outlives the join degrades to "unreachable" instead of nil or a hang.
+  def run_probes
+    targets = probe_targets
+    ups = Array.new(targets.size, false)
+    targets.each_index.map do |i|
+      Thread.new { ups[i] = @prober.call(targets[i][:host]) ? true : false }
+    end.each { |thread| thread.join(PROBE_TIMEOUT + 1) }
+    targets.each_with_index.map { |target, i| target.merge(up: ups[i]) }
   end
 
   def probe_targets
@@ -109,10 +143,6 @@ class BentoStatus
   def default_prober
     return method(:reachable?) unless Rails.env.test?
     ->(_host) { true }
-  end
-
-  def monotonic
-    Process.clock_gettime(Process::CLOCK_MONOTONIC)
   end
 
   def pending_count

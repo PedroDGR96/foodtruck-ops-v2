@@ -101,7 +101,8 @@ RSpec.describe BentoStatus do
 
     it "caches probes within the TTL and re-probes on force" do
       calls = 0
-      prober = ->(host) { calls += 1; true }
+      lock = Mutex.new
+      prober = ->(host) { lock.synchronize { calls += 1 }; true }
       status = described_class.new(prober: prober)
       Tenancy.with_business(business) do
         status.summary
@@ -110,6 +111,40 @@ RSpec.describe BentoStatus do
         status.summary(force: true)
         expect(calls).to eq(6)
       end
+    end
+
+    # REGRESSION 2026-07-28. The TTL used to be stored on the instance while
+    # reset_probes! cleared a class ivar, and every entry point builds a
+    # throwaway `new`. The example above passes anyway because it holds ONE
+    # instance -- this one uses the real production path, a separate instance
+    # per call, which is what silently re-probed on every single request.
+    it "reuses the cache across separate instances, as the real entry points do" do
+      calls = 0
+      lock = Mutex.new
+      prober = ->(_host) { lock.synchronize { calls += 1 }; true }
+
+      Tenancy.with_business(business) do
+        expect(described_class.new(prober: prober).summary["up"]).to eq("3/3")
+        expect(described_class.new(prober: prober).summary["up"]).to eq("3/3")
+        expect(calls).to eq(3)
+        described_class.new(prober: prober).summary(force: true)
+        expect(calls).to eq(6)
+      end
+    end
+
+    it "probes the whole chain concurrently instead of one host after another" do
+      # A slow prober stands in for a dead host, where PROBE_TIMEOUT elapses.
+      # Serially three hosts would cost three waits; concurrently, one.
+      wait = BentoStatus::PROBE_TIMEOUT / 3.0
+      status = described_class.new(prober: ->(_host) { sleep wait; true })
+
+      elapsed = Tenancy.with_business(business) do
+        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        status.summary
+        Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+      end
+
+      expect(elapsed).to be < ((3 * wait) * 0.6)
     end
   end
 
