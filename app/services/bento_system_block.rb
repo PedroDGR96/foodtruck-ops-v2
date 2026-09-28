@@ -59,7 +59,10 @@ class BentoSystemBlock
       block << SELF_INSTRUCTION
       block << IMMUTABLE_FLOOR
     end
-    block += RUNTIME_SEPARATOR + runtime if runtime.present?
-    block
-  end
+      # The runtime/status line is deliberately NOT appended here. It is the
+      # only volatile part of the prompt, and anything after it in the assembled
+      # message list loses llama.cpp prefix caching. It is injected as a trailing
+      # system message by LmStudio::RequestBuilder instead — see that file.
+      block
+    end
 end

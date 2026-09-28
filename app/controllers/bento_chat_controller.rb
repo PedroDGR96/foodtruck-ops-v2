@@ -125,6 +125,13 @@ class BentoChatController < ApplicationController
     # only its own archive (recall) remains reachable.
     history = covert_mode? ? [] : BentoHistory.call(excluding_id: user_message.id)
 
+    # Volatile: the clock/status line. Deliberately kept OUT of the system block.
+    # It is the only part of the prompt that changes every turn, and anything after it
+    # in the assembled message list loses llama.cpp prefix caching — which would put the
+    # whole ~12k-token history outside the reusable prefix. Injected as a trailing system
+    # message by LmStudio::RequestBuilder instead. See lib/lm_studio/request_builder.rb.
+    status_line = BentoStatus.line
+
     if testing_profile?
       system_block = BentoTestingSystem.build
     else
@@ -133,7 +140,7 @@ class BentoChatController < ApplicationController
       system_block = if covert_mode?
                        BentoCoderSystem.build(recall: recall, long_term: long_term)
       else
-                       BentoSystemBlock.build(recall: recall, memory_mode: BentoMemoryMode.current, runtime: BentoStatus.line)
+                       BentoSystemBlock.build(recall: recall, memory_mode: BentoMemoryMode.current)
       end
 
       system_block += "\n\n#{BentoCoderDirective.content}" if covert_mode?
@@ -150,6 +157,7 @@ class BentoChatController < ApplicationController
         temperature: params[:temperature]
       },
       system_block: system_block
+      trailing_system: status_line
     )
 
     # Generation runs asynchronously so the browser socket can never die under

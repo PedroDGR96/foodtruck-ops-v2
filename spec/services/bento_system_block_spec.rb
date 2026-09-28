@@ -32,7 +32,17 @@ RSpec.describe BentoSystemBlock do
     expect(block.index("ARQUIVO DE LONGO PRAZO")).to be < block.index("SESSÕES ANTERIORES")
   end
 
-  it "places the layers in priority order: anchor, compressible core, living, then runtime" do
+  # CHANGED 2026-09-28. This previously asserted that the runtime/status line
+  # was the LAST layer inside the system block. That is exactly the arrangement
+  # that made prompt caching useless: the clock is the only volatile part of the
+  # prompt, so having it inside the block pushed the whole ~6k-token system block
+  # AND the ~6.2k-token history outside llama.cpp's reusable prefix, and all of it
+  # was re-prefilled on every message.
+  #
+  # The new contract: the system block is entirely static, and the status line is
+  # injected as a trailing system message by LmStudio::RequestBuilder, after the
+  # history. Ordering of the static layers is unchanged and still asserted below.
+  it "keeps the static layers in priority order and never embeds the volatile status line" do
     business = create(:business)
     Tenancy.with_business(business) do
       create(:bento_long_term_memory, business: business, period: Date.new(2024, 1, 31), summary: "resumo compacto")
@@ -49,10 +59,29 @@ RSpec.describe BentoSystemBlock do
       )
     end
 
-    order = [ "MEMÓRIA", "ARQUIVO DE LONGO PRAZO", "SESSÕES ANTERIORES", "CRENÇAS", "LINHA DE STATUS" ]
+    order = [ "MEMÓRIA", "ARQUIVO DE LONGO PRAZO", "SESSÕES ANTERIORES", "CRENÇAS" ]
       .map { |needle| block.index(needle) }
     expect(order).to eq(order.sort)
-    expect(block.index("CRENÇAS")).to be < block.index("LINHA DE STATUS")
+
+    # The clock must NOT be here any more. It is the only thing that changes
+    # between turns; anything volatile inside the block invalidates the cache.
+    expect(block).not_to include("LINHA DE STATUS")
+    expect(block).not_to include("── build x · ocioso")
+  end
+
+  it "produces a byte-identical block across calls so the prefix is stable" do
+    business = create(:business)
+
+    first = Tenancy.with_business(business) do
+      described_class.build(soul: "alma", memory: "memória", memory_mode: "hybrid", runtime: "agora 03:14")
+    end
+    second = Tenancy.with_business(business) do
+      described_class.build(soul: "alma", memory: "memória", memory_mode: "hybrid", runtime: "agora 99:99")
+    end
+
+    # The runtime argument is accepted for call-site compatibility but must not
+    # influence the block. If this fails, the cacheable prefix is not stable.
+    expect(second).to eq(first)
   end
 
   it "keeps the explicit soul and memory contract" do
