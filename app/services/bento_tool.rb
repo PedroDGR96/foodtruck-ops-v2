@@ -45,7 +45,11 @@ class BentoTool
     "web_search" => { args: '"query":"<busca>"', description: "pesquisa na internet (até 5 resultados curtos)",
                       handler: ->(args) { run_web_search(args) } },
     "memory_add" => { args: '"kind":"belief"|"self_save","text":"..."', description: "grava uma linha tua (equivalente a @belief/@self_save)",
-                      handler: ->(args) { run_memory_add(args) } }
+                       handler: ->(args) { run_memory_add(args) } },
+    "proposal_file" => { args: '"title":"...","problem":"...","change":"<diff ou spec>","evidence":"..."', description: "regista uma proposta de melhoria (só proposta, nunca mexe no código)",
+                         handler: ->(args) { run_proposal_file(args) } },
+    "proposal_list" => { args: nil, description: "lista as propostas de melhoria pendentes e o seu estado",
+                         handler: ->(args) { run_proposal_list(args) } }
   }.freeze
 
   # The contract handed to the model along with the world block so it knows the
@@ -183,6 +187,30 @@ class BentoTool
   def self.run_memory_add(args)
     kind = args["kind"].to_s == "self_save" ? :self_save : :belief
     BentoSelfNotes.append(kind: kind, text: args["text"].to_s).message
+  end
+
+  # Propostas de melhoria: o único "write" que a Bento pode fazer sem mexer em
+  # código nem memória — regista título/problema/mudança/evidência em
+  # bento_proposals/ e pára aí. O resto do ciclo (isolamento, portão, revisão,
+  # porta humana) corre fora deste handler. Permitida até em sessão
+  # somente-leitura: propor não altera nada vivo, ao contrário de memory_add.
+  def self.run_proposal_file(args)
+    change_text = args["change"].to_s
+    type = change_text.match?(/\A\s*diff\s+--git|---\s+\S/) ? "diff" : "spec"
+    filed = BentoProposal.file(
+      title: args["title"].to_s, problem: args["problem"].to_s,
+      change: { type: type, text: change_text }, evidence: args["evidence"].to_s
+    )
+    filed[:created] ? "proposta registada: #{filed[:slug]} (estado: proposta)" : "proposta já existia: #{filed[:slug]}"
+  rescue ArgumentError => e
+    raise "proposta recusada: #{e.message}"
+  end
+
+  def self.run_proposal_list(_args)
+    rows = BentoProposal.list
+    return "sem propostas registadas" if rows.empty?
+
+    rows.map { |row| "· #{row["slug"]} — #{row["title"]} (#{row["state"]})" }.join("\n")
   end
 
   def self.resolve_safe(relative)
