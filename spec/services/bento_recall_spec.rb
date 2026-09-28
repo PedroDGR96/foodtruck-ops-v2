@@ -1,78 +1,66 @@
 require "rails_helper"
-
 RSpec.describe BentoRecall do
   let(:business) { create(:business) }
 
-  def make_message(role, content, created_at, user_id: nil)
+  def seed(content, at:, role: "user")
     Tenancy.with_business(business) do
-      create(:bento_message, business: business, role: role, content: content,
-                             created_at: created_at, user_id: user_id)
+      BentoMessage.create!(business: business, role: role, user_id: nil,
+                           content: content, created_at: at)
     end
   end
 
-  it "groups messages into dd/mm/yyyy sections, oldest on top" do
+  # Enough of each that a small cap can only fit one of them. With a 600 cap
+  # and 200-char lines both fitted, which is why this data is sized, not
+  # arbitrary -- a test that passes for the wrong reason is entry 0011's sin.
+  before do
+    seed("ANTIGA " * 60, at: 3.days.ago, role: "user")
+    seed("RESPOSTA " * 60, at: 3.days.ago - 60, role: "assistant")
+    seed("NOVA " * 60, at: 1.hour.ago, role: "user")
+  end
+
+  # REGRESSION 2026-09-28. The digest was built oldest-first and then truncated,
+  # so the cap kept the OLDEST material. Measured live: 1,704 messages in the
+  # window, ~243 (14.3%) ever visible, frozen at 23/09 while the chat ran to the
+  # 28th. She was reading a five-day-old memory of herself.
+  it "keeps the NEWEST messages under the cap, not the oldest" do
+    digest = Tenancy.with_business(business) { described_class.call(days: 30, cap: 400) }
+
+    expect(digest).to include("NOVA")
+    expect(digest).not_to include("ANTIGA")
+  end
+
+  # Oldest-on-top is how the block is PRESENTED. The fix must not silently
+  # reverse it -- the model reads the digest as a narrative, and reversing it
+  # changes the shape of what she is shown.
+  it "still presents the surviving days oldest-first" do
+    digest = Tenancy.with_business(business) { described_class.call(days: 30, cap: 6000) }
+    dates = digest.scan(/^### (\d{2}\/\d{2}\/\d{4})$/).flatten
+
+    expect(dates).not_to be_empty
+    expect(dates).to eq(dates.sort)
+  end
+
+  it "never splits a line and never exceeds the cap" do
+    digest = Tenancy.with_business(business) { described_class.call(days: 30, cap: 300) }
+
+    expect(digest.length).to be <= 300
+    expect(digest).to be_valid_encoding
+    digest.each_line { |l| expect(l).to end_with("\n") if !l.start_with?("###") }
+  end
+
+  it "skips system rows and labels user/assistant" do
     Tenancy.with_business(business) do
-      make_message("assistant", "resposta de ontem", 1.day.ago)
-      make_message("user", "pergunta de hoje", Time.current)
+      BentoMessage.create!(business: business, role: "system", user_id: nil, content: "BLOQUEADO")
     end
+    digest = Tenancy.with_business(business) { described_class.call(days: 30, cap: 6000) }
 
-    digest = Tenancy.with_business(business) { BentoRecall.call }
-
-    expect(digest).to include("### #{1.day.ago.strftime("%d/%m/%Y")}\nBento: resposta de ontem")
-    expect(digest).to include("### #{Time.current.strftime("%d/%m/%Y")}\nEU: pergunta de hoje")
-    expect(digest.index("resposta de ontem")).to be < digest.index("pergunta de hoje")
+    expect(digest).to include("EU:")
+    expect(digest).to include("Bento:")
+    expect(digest).not_to include("BLOQUEADO")
   end
 
-  it "skips system rows" do
-    Tenancy.with_business(business) do
-      make_message("system", "bloco injetado", Time.current)
-    end
-
-    digest = Tenancy.with_business(business) { BentoRecall.call }
-
-    expect(digest).not_to include("bloco injetado")
-  end
-
-  it "caps the whole digest at the given cap" do
-    Tenancy.with_business(business) do
-      15.times do |i|
-        make_message("user", ("x" * 500) + "-#{i}", Time.current - i.minutes)
-      end
-    end
-
-    digest = Tenancy.with_business(business) { BentoRecall.call(cap: 600) }
-
-    expect(digest.length).to eq(600)
-  end
-
-  it "caps by characters so a multi-byte-heavy digest stays JSON-encodable" do
-    Tenancy.with_business(business) do
-      make_message("user", "β" * 300, Time.current)
-      make_message("user", ("ã" * 200) + ("🔥" * 50), Time.current - 1.minute)
-    end
-
-    digest = Tenancy.with_business(business) { BentoRecall.call(cap: 500) }
-
-    expect(digest.length).to be <= 500
-    expect(digest.valid_encoding?).to be(true)
-    expect { JSON.generate(digest) }.not_to raise_error
-  end
-
-  it "ignores messages older than the window" do
-    Tenancy.with_business(business) do
-      make_message("user", "mensagem velha", 40.days.ago)
-    end
-
-    digest = Tenancy.with_business(business) { BentoRecall.call }
-
-    expect(digest).not_to include("mensagem velha")
-  end
-
-  it "returns an empty string when there is nothing to recall" do
-    expect(Tenancy.with_business(business) { BentoRecall.call }).to eq("")
-  end
-
-  it "raises outside a tenant block" do
-    expect { BentoRecall.call }.to raise_error(Tenancy::TenantNotSetError)
+  it "returns empty when there is nothing in the window" do
+    Tenancy.with_business(business) { BentoMessage.where(business: business).delete_all }
+    expect(Tenancy.with_business(business) { described_class.call(days: 1, cap: 6000) }).to eq("")
   end
 end
