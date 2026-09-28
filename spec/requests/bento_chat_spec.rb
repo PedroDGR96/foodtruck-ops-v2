@@ -481,6 +481,42 @@ RSpec.describe "BentoChat", type: :request do
       expect(tenancy { BentoMessage.count }).to eq(0)
     end
 
+    # REGRESSION 2026-09-28. The recall digest samples the NEWEST messages, so it
+    # changes on every turn. While it sat in the system block it invalidated the
+    # prompt prefix every turn -- measured on the engine, 4,523 tokens (97.5%)
+    # reused while it was frozen, and nothing reused once it became correct.
+    # This example exists so nobody helpfully moves it back.
+    it "keeps the recall OUT of the cached system prefix" do
+      tenancy do
+        create(:bento_message, business: business, role: "user", user_id: owner.id,
+                               content: "ontem pedi resumo do deploy", created_at: 1.day.ago)
+      end
+      mock = LmStudio::MockClient.new
+      LmStudio::Registry.register(:lm_studio, mock)
+      clear_enqueued_jobs
+      login_as owner, scope: :user
+
+      post "/v1/chat/completions",
+           params: {
+             model: "bento-mvp",
+             messages: [ { role: "user", content: "e agora?" } ],
+             max_tokens: 1600,
+             temperature: 0.85
+           },
+           as: :json
+      run_prompt_job!
+      payload = mock.last_payload
+
+      system_content = payload[:messages].first[:content]
+      trailing_content = payload[:messages].last[:content]
+
+      # it is present, exactly once, and it is NOT in the prefix
+      expect(trailing_content).to include("EU: ontem pedi resumo do deploy")
+      expect(system_content).not_to include("EU: ontem pedi resumo do deploy")
+      expect(system_content).not_to include(BentoSystemBlock::RECALL_SEPARATOR.strip)
+      expect(trailing_content.scan(BentoSystemBlock::RECALL_SEPARATOR.strip).size).to eq(1)
+    end
+
     it "runs the full path: save user, splice history + recall, enqueue the job, persist the assistant" do
       tenancy do
         create(:bento_message, business: business, role: "user", user_id: owner.id,
@@ -526,7 +562,15 @@ RSpec.describe "BentoChat", type: :request do
         expect(payload[:messages].length).to eq(3)
         expect(payload[:messages].first[:role]).to eq("system")
         expect(payload[:messages].first[:content]).to include("===== MEMÓRIA — o que nós somos =====")
-        expect(payload[:messages].first[:content]).to include("EU: ontem pedi resumo do deploy")
+        # CHANGED 2026-09-28. Recall moved OUT of the system block and into the
+        # trailing content on the final user message, because a correct recall
+        # changes every turn and would otherwise invalidate the prompt prefix on
+        # every turn. Same guarantee, different address -- and the assertion has
+        # to follow it, or it stops testing anything.
+        trailing = payload[:messages].last[:content]
+        expect(trailing).to include("EU: ontem pedi resumo do deploy")
+        expect(trailing).to include(BentoSystemBlock::RECALL_SEPARATOR.strip)
+        expect(payload[:messages].first[:content]).not_to include("EU: ontem pedi resumo do deploy")
         expect(payload[:messages].first[:content]).not_to include("MODO COBERTO")
         # Bounded window (oldest first), then the current user message last; the
         # just-saved request row is excluded from history so it appears once.
@@ -1456,9 +1500,15 @@ RSpec.describe "BentoChat", type: :request do
         expect(contents).not_to include("resposta de ontem")
         expect(contents.last).to include("LINHA DE STATUS")
         expect(payload[:messages].map { |m| m[:role] }).to eq(%w[system user])
-      # Memory is still reachable through the archive digest.
+      # Memory is still reachable through the archive digest. CHANGED 2026-09-28:
+      # the recent recall rides the trailing user message now (it changes every
+      # turn and would kill the prefix cache). The ARCHIVE is untouched by that
+      # and stays in the system block -- so this example still checks it there.
+      # The ARCHIVE stays in the system block -- it is not per-turn volatile, it
+      # is how covert mode keeps the past reachable.
       expect(system).to include("===== ARQUIVO — sessões anteriores =====")
       expect(system).to include("EU: ontem pedi resumo do deploy")
+      expect(contents.last).to include(BentoSystemBlock::RECALL_SEPARATOR.strip)
       expect(system).to include("===== ARQUIVO DE LONGO PRAZO — memória compreendida =====")
       expect(system).to include("arquivo de longo prazo")
     end

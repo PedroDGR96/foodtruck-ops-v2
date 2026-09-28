@@ -135,18 +135,39 @@ class BentoChatController < ApplicationController
       # The RUNTIME_SEPARATOR banner travels with it: the model still needs to be
       # told what the line is, and dropping the label would be a silent prompt
       # regression.
+      # RECALL TRAVELS HERE, NOT IN THE SYSTEM BLOCK.
+      #
+      # The recall digest is the one block that changes on every single turn,
+      # because it now samples the newest messages. Left inside the system block
+      # it invalidates llama.cpp's prompt prefix every turn, and the entire
+      # conversation history falls outside the reusable prefix. Measured on the
+      # engine: 4,523 tokens (97.5%) reused while recall sat frozen, and 0
+      # reused on the turn after a correct recall changes it.
+      #
+      # It belongs with the clock and the status line: volatile, per-request,
+      # appended to the final user message. It keeps its own separator so she
+      # still knows which block she is reading.
+      recall = testing_profile? ? nil : BentoRecall.call
+      recall_block = recall.present? ? "#{BentoSystemBlock::RECALL_SEPARATOR}#{recall}" : nil
+      # The covert builder takes the SAME digest under the name `recall:`, but
+      # renders it as the ARCHIVE. That is deliberate: covert mode is a separate
+      # thread and the archive is how the past stays reachable. Dropping the
+      # kwarg did not relocate the archive, it deleted it -- caught by the
+      # existing "archive still reachable" example.
+      archive = recall
+
       status_line = [ BentoSystemBlock::RUNTIME_SEPARATOR + BentoStatus.line,
-                     BentoWorld.clock ].compact.join("\n").presence
+                     BentoWorld.clock,
+                     recall_block ].compact.join("\n").presence
 
     if testing_profile?
       system_block = BentoTestingSystem.build
     else
-      recall = BentoRecall.call
       long_term = BentoLongTermMemory.recent_summary if covert_mode? && Current.business_id
       system_block = if covert_mode?
-                       BentoCoderSystem.build(recall: recall, long_term: long_term)
+                       BentoCoderSystem.build(recall: archive, long_term: long_term)
       else
-                       BentoSystemBlock.build(recall: recall, memory_mode: BentoMemoryMode.current)
+                       BentoSystemBlock.build(memory_mode: BentoMemoryMode.current)
       end
 
       system_block += "\n\n#{BentoCoderDirective.content}" if covert_mode?
