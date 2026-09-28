@@ -70,14 +70,54 @@ class BentoSelfNotes
   end
 
   class << self
+    # The global layer: beliefs Bento holds about HERSELF, not about a tenant.
+    # Tenant-independent by definition, which is what makes it safe for every
+    # surface to read.
+    def global_path
+      BentoRuntimeDir.root.join("bento-self.md")
+    end
+
+    # The tenant layer: what happened in one conversation. Never shared.
+    def tenant_path(business_id = Current.business_id)
+      return nil if business_id.blank?
+
+      BentoRuntimeDir.root.join("self-notes", "#{business_id}.md")
+    end
+
     def path
       return ENV["BENTO_SELF_NOTES_PATH"] if ENV["BENTO_SELF_NOTES_PATH"].present?
 
-      if Current.business_id
-        BentoRuntimeDir.root.join("self-notes", "#{Current.business_id}.md")
-      else
-        BentoRuntimeDir.root.join("bento-self.md")
-      end
+      tenant_path || global_path
+    end
+
+    # What a session should actually read: her own beliefs, PLUS this tenant's
+    # notes. Both layers, in that order, and never another tenant's file.
+    #
+    # The Traycer plugin (bento.js) already reads the whole self-notes/ glob
+    # plus bento-self.md, so before this the two surfaces disagreed: a note she
+    # wrote was visible to the agent and structurally unreachable from the app
+    # Pedro actually talks to her through. One line of branching, at
+    # bento_self_notes.rb, was the whole cause.
+    #
+    # Read the whole self-notes/ directory instead? NO. That is how one tenant's
+    # conversation ends up inside another tenant's head. Global is safe to share
+    # because it is global; tenant files are not, and the filter is the point.
+    def read_all
+      layers = []
+      global = read_file(global_path)
+      layers << global if global.present?
+      tenant = read_file(tenant_path)
+      layers << tenant if tenant.present? && tenant != global
+      layers.join("\n")
+    end
+
+    def read_file(file)
+      return "" if file.blank?
+      return "" unless File.exist?(file)
+
+      File.read(file, encoding: "UTF-8")
+    rescue SystemCallError
+      ""
     end
 
     def archive_path
@@ -85,9 +125,7 @@ class BentoSelfNotes
     end
 
     def read
-      File.exist?(path) ? File.read(path, encoding: "UTF-8") : ""
-    rescue SystemCallError
-      ""
+      read_file(path)
     end
 
     # Splits @belief / @self_save lines out of a reply. Every marked line is

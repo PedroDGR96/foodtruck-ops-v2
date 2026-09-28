@@ -55,7 +55,11 @@ class BentoSystemBlock
     block += RECALL_SEPARATOR + recall if recall.present?
     if mode != "static"
       block << SELF_SEPARATOR
-      block << (self_notes || BentoSelfNotes.read)
+      # read_all, not read: the session should carry her global beliefs AND this
+      # tenant's notes. `read` alone returns a single file and, on a request,
+      # that file is always the tenant one -- which is how bento-self.md, the
+      # file that says "written ONLY by Bento", stayed invisible from the app.
+      block << (self_notes || BentoSelfNotes.read_all)
       block << SELF_INSTRUCTION
       block << IMMUTABLE_FLOOR
     end
