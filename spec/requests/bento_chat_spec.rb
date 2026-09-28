@@ -523,7 +523,7 @@ RSpec.describe "BentoChat", type: :request do
       expect(payload[:model]).to eq("qwen3.8-27b-uncensored-hauhaucs-aggressive-mtp")
       expect(payload[:max_tokens]).to eq(1600)
       expect(payload[:temperature]).to eq(0.85)
-        expect(payload[:messages].length).to eq(4)
+        expect(payload[:messages].length).to eq(3)
         expect(payload[:messages].first[:role]).to eq("system")
         expect(payload[:messages].first[:content]).to include("===== MEMÓRIA — o que nós somos =====")
         expect(payload[:messages].first[:content]).to include("EU: ontem pedi resumo do deploy")
@@ -531,14 +531,20 @@ RSpec.describe "BentoChat", type: :request do
         # Bounded window (oldest first), then the current user message last; the
         # just-saved request row is excluded from history so it appears once.
         expect(payload[:messages][1]).to eq({ role: "user", content: "ontem pedi resumo do deploy" })
-        expect(payload[:messages].last).to eq({ role: "user", content: "oi bento" })
-        # The volatile status line is its own system message immediately before the
-        # new user message, so [system block + history] stays a cacheable prefix.
-        expect(payload[:messages][-2][:role]).to eq("system")
-        expect(payload[:messages][-2][:content]).to include("LINHA DE STATUS")
+        # The volatile status line rides at the END of the final user message, NOT
+        # as a second system message — the engine's template raises
+        # "System message must be at the beginning" for a late one, and that took
+        # Bento down. Asserting the shape here is what prevents a repeat.
+        expect(payload[:messages].last[:role]).to eq("user")
+        expect(payload[:messages].last[:content]).to start_with("oi bento")
+        expect(payload[:messages].last[:content]).to include("LINHA DE STATUS")
         expect(payload[:messages].first[:content]).not_to include("LINHA DE STATUS")
+        # Only one system message, and it is first.
+        expect(payload[:messages].map { |m| m[:role] }).to eq(%w[system user user])
       contents = payload[:messages][1..].map { |message| message["content"] || message[:content] }
-      expect(contents.count("oi bento")).to eq(1)
+      # The user message now carries the trailing status, so match on content
+      # rather than on an exact string.
+      expect(contents.count { |c| c.to_s.include?("oi bento") }).to eq(1)
       # TTS_ENABLED is unset here, so no speech job may be enqueued.
       assert_no_enqueued_jobs only: SpeakJob
 
@@ -608,7 +614,7 @@ RSpec.describe "BentoChat", type: :request do
       contents = spare.last_payload["messages"].map { |message| message[:content] || message["content"] }
       expect(contents.first).to include("===== MEMÓRIA")
       expect(contents).to include("memória anterior")
-      expect(contents).to include("pergunta atual")
+      expect(contents.any? { |c| c.to_s.include?("pergunta atual") }).to be(true)
 
       tenancy do
         expect(BentoMessage.where(role: "assistant").last.content).to eq("Resposta do fallback")
@@ -736,10 +742,13 @@ RSpec.describe "BentoChat", type: :request do
         last_message = payload[:messages].last
 
         expect(last_message[:role]).to eq("user")
-        expect(last_message[:content]).to eq([
-          { type: "text", text: "o que está na foto?" },
-          { type: "image_url", image_url: { url: "data:image/png;base64,#{Base64.strict_encode64(@image_bytes)}" } }
-        ])
+        parts = last_message[:content]
+        expect(parts).to be_an(Array)
+        expect(parts[0]).to eq({ type: "text", text: "o que está na foto?" })
+        expect(parts[1][:type]).to eq("image_url")
+        expect(parts[1][:image_url][:url]).to eq("data:image/png;base64,#{Base64.strict_encode64(@image_bytes)}")
+        # The volatile status rides LAST in an image turn, after the picture.
+        expect(parts.last[:text]).to include("LINHA DE STATUS")
 
         tenancy do
           row = BentoMessage.where(role: "user").order(:created_at).last
@@ -1258,8 +1267,9 @@ RSpec.describe "BentoChat", type: :request do
 
         expect(response).to have_http_status(:accepted)
         run_prompt_job!
-        image_part = mock.last_payload[:messages].last[:content].last
-        expect(image_part[:type] || image_part["type"]).to eq("image_url")
+        parts = mock.last_payload[:messages].last[:content]
+        image_part = parts.find { |p| (p[:type] || p["type"]) == "image_url" }
+        expect(image_part).to be_present, "expected an image_url part among #{parts.inspect}"
         expect(tenancy { BentoMessage.where(role: "user").last.content }).to start_with("[imagem: camera-snapshot.jpg]")
       end
     end
@@ -1441,10 +1451,11 @@ RSpec.describe "BentoChat", type: :request do
         # new user message only. The status is volatile and therefore sits last
         # (just before the new message) rather than inside the system block.
         contents = payload[:messages].map { |message| message[:content] || message["content"] }
-        expect(payload[:messages].length).to eq(3)
+        expect(payload[:messages].length).to eq(2)
         expect(contents).not_to include("ontem pedi resumo do deploy")
         expect(contents).not_to include("resposta de ontem")
-        expect(payload[:messages][-2][:content]).to include("LINHA DE STATUS")
+        expect(contents.last).to include("LINHA DE STATUS")
+        expect(payload[:messages].map { |m| m[:role] }).to eq(%w[system user])
       # Memory is still reachable through the archive digest.
       expect(system).to include("===== ARQUIVO — sessões anteriores =====")
       expect(system).to include("EU: ontem pedi resumo do deploy")
