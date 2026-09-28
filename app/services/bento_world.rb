@@ -24,27 +24,49 @@ class BentoWorld
     new(business: business, mode: mode).line
   end
 
-  def self.facts(business: Current.business, mode: nil)
-    new(business: business, mode: mode).facts
-  end
+    def self.facts(business: Current.business, mode: nil)
+      new(business: business, mode: mode).facts
+    end
+
+    # The volatile half of the world facts. Travels with the status line at the
+    # end of the final user message so the rest of the world block stays a
+    # cacheable prefix. She still knows the time; it just arrives after the
+    # conversation rather than before it.
+    def self.clock(business: Current.business, mode: nil)
+      new(business: business, mode: mode).clock
+    end
+
 
   def initialize(business:, mode: nil)
     @business = business
     @mode = mode.to_s.presence
   end
 
-  def line
-    f = facts
-    [
-      "Máquina: #{f['machine']}.",
-      "Terminal/telefone: http://#{f['lan_host']}:#{f['terminal_port']}.",
-      "Motor: #{f['primary_model']} em #{f['engine_url']}; reservas: #{f['spares']}.",
-      "Raiz de arquivos: #{f['root']} (#{f['root_writable'] ? 'gravável' : 'só leitura'}).",
-      "Hoje: #{f['date']} (#{f['weekday']}), #{f['now_utc']} UTC, fuso #{f['timezone']}.",
-      "Casa: #{f['business']} (#{f['business_short_id']}), modo #{f['mode']}.",
-      "#{f['files_count']} arquivo(s) compartilhado(s); STT #{f['stt']}; TTS #{f['tts']}."
-    ].join(" ")
-  end
+    def line
+      f = facts
+      [
+        "Máquina: #{f['machine']}.",
+        "Terminal/telefone: http://#{f['lan_host']}:#{f['terminal_port']}.",
+        "Motor: #{f['primary_model']} em #{f['engine_url']}; reservas: #{f['spares']}.",
+        "Raiz de arquivos: #{f['root']} (#{f['root_writable'] ? 'gravável' : 'só leitura'}).",
+        # The time of day moved to .clock — it is the only fact here that changes
+        # within a conversation, and it sat at the end of the system block, which
+        # is exactly where it broke llama.cpp's prefix cache and pushed the whole
+        # message history outside the reusable prefix. The date and weekday are
+        # stable for a day, so they stay.
+        "Hoje: #{f['date']} (#{f['weekday']}), fuso #{f['timezone']}.",
+        "Casa: #{f['business']} (#{f['business_short_id']}), modo #{f['mode']}.",
+        "#{f['files_count']} arquivo(s) compartilhado(s); STT #{f['stt']}; TTS #{f['tts']}."
+      ].join(" ")
+    end
+
+    # The volatile remainder of the world facts. Travels with the status line at
+    # the end of the final user message, so the rest of the world block stays a
+    # cacheable prefix. She still knows the time; it just arrives after the
+    # conversation rather than before it.
+    def clock
+      "Agora: #{facts['now_utc']} UTC."
+    end
 
   def facts
     root = BentoRuntimeDir.root

@@ -125,15 +125,18 @@ class BentoChatController < ApplicationController
     # only its own archive (recall) remains reachable.
     history = covert_mode? ? [] : BentoHistory.call(excluding_id: user_message.id)
 
-      # Volatile: the clock/status line. Deliberately kept OUT of the system block.
-      # It is the only part of the prompt that changes every turn, and anything after it
-      # in the assembled message list loses llama.cpp prefix caching — which would put the
-      # whole ~12k-token history outside the reusable prefix. Injected as a trailing system
-      # message by LmStudio::RequestBuilder instead. See lib/lm_studio/request_builder.rb.
+      # Volatile: the clock/status line, plus the one world fact that changes within
+      # a conversation (the time of day). Both used to sit at the END of the system
+      # block, which is precisely where they broke llama.cpp prefix caching and
+      # pushed the entire message history outside the reusable prefix. Injected as
+      # trailing content on the final user message by LmStudio::RequestBuilder.
+      # See lib/lm_studio/request_builder.rb.
       #
-      # The RUNTIME_SEPARATOR banner travels with it: the model still needs to be told
-      # what the line is, and dropping the label would be a silent prompt regression.
-      status_line = (BentoSystemBlock::RUNTIME_SEPARATOR + BentoStatus.line) if BentoStatus.line.present?
+      # The RUNTIME_SEPARATOR banner travels with it: the model still needs to be
+      # told what the line is, and dropping the label would be a silent prompt
+      # regression.
+      status_line = [ BentoSystemBlock::RUNTIME_SEPARATOR + BentoStatus.line,
+                     BentoWorld.clock ].compact.join("\n").presence
 
     if testing_profile?
       system_block = BentoTestingSystem.build
