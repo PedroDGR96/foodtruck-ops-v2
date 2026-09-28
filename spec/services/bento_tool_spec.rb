@@ -200,18 +200,45 @@ RSpec.describe BentoTool do
     end
 
     it "roda web_search com resultado, sem resultado e quando desativada" do
-      allow(BentoTool::WebSearch).to receive(:call).with("podar tomate").and_return(
-        [ BentoTool::WebSearch::Result.new(title: "Como podar tomate", url: "https://exemplo.org", snippet: "Corte os rebentos") ]
-      )
+        # CHANGED 2026-07-28: call() now returns an Outcome so Bento can tell
+        # "nothing found" apart from "refused" / "unreadable" / "no internet".
+        hit = BentoTool::WebSearch::Result.new(title: "Como podar tomate", url: "https://exemplo.org", snippet: "Corte os rebentos")
+        allow(BentoTool::WebSearch).to receive(:call).with("podar tomate").and_return(
+          BentoTool::WebSearch::Outcome.new(
+            results: [ hit ],
+            attempts: { ddg: BentoTool::WebSearch::Attempt.new(status: :ok, detail: "", results: [ hit ]) }
+          )
+        )
       found = described_class.execute("web_search", { "query" => "podar tomate" })
       expect(found.ok).to be(true)
       expect(found.output).to include("Como podar tomate")
       expect(found.output).to include("https://exemplo.org")
 
-      allow(BentoTool::WebSearch).to receive(:call).with("sem nada").and_return([])
-      empty = described_class.execute("web_search", { "query" => "sem nada" })
-      expect(empty.ok).to be(true)
-      expect(empty.output).to include("sem resultados")
+        nothing = ->(status) do
+          BentoTool::WebSearch::Outcome.new(
+            results: [],
+            attempts: {
+              ddg: BentoTool::WebSearch::Attempt.new(status: status, detail: "", results: []),
+              bing: BentoTool::WebSearch::Attempt.new(status: status, detail: "", results: [])
+            }
+          )
+        end
+
+        allow(BentoTool::WebSearch).to receive(:call).with("sem nada").and_return(nothing.call(:no_results))
+        empty = described_class.execute("web_search", { "query" => "sem nada" })
+        expect(empty.ok).to be(true)
+        expect(empty.output).to include("realmente não havia nada")
+
+        # The distinction this whole change exists for: a refusal must NOT read
+        # like an empty result set.
+        allow(BentoTool::WebSearch).to receive(:call).with("bloqueado").and_return(nothing.call(:blocked))
+        blocked = described_class.execute("web_search", { "query" => "bloqueado" })
+        expect(blocked.output).to include("anti-bot")
+        expect(blocked.output).not_to include("realmente não havia nada")
+
+        allow(BentoTool::WebSearch).to receive(:call).with("sem net").and_return(nothing.call(:unreachable))
+        offline = described_class.execute("web_search", { "query" => "sem net" })
+        expect(offline.output).to include("não consegui alcançar a internet")
 
       previous = ENV["BENTO_WEB_SEARCH_ENABLED"]
       ENV["BENTO_WEB_SEARCH_ENABLED"] = "0"

@@ -21,7 +21,7 @@ RSpec.describe BentoTool::WebSearch do
   end
 
   it "converte a lista do Bing em resultados, decodificando o redirect" do
-    results = described_class.call("podar tomate", transport: transport_for("200", bing_html))
+    results = described_class.call("podar tomate", transport: transport_for("200", bing_html)).results
 
     expect(results.size).to eq(2)
     expect(results.first.title).to eq("Como podar tomate")
@@ -35,7 +35,7 @@ RSpec.describe BentoTool::WebSearch do
       "<li class=\"b_algo\"><h2><a href=\"https://x/#{i}\">t#{i}</a></h2>" \
         "<div class=\"b_caption\"><p>s</p></div></li>"
     end.join
-    results = described_class.call("q", transport: transport_for("200", "<ol>#{blocks}</ol>"))
+    results = described_class.call("q", transport: transport_for("200", "<ol>#{blocks}</ol>")).results
 
     expect(results.size).to eq(described_class::LIMIT)
   end
@@ -43,7 +43,7 @@ RSpec.describe BentoTool::WebSearch do
   it "escapa HTML e normaliza espaços de título e trecho" do
     body = "<li class=\"b_algo\"><h2><a href=\"https://x\">a&nbsp;b</a></h2>" \
            "<div class=\"b_caption\"><p>linha\n  <b>nova</b></p></div></li>"
-    results = described_class.call("q", transport: transport_for("200", body))
+    results = described_class.call("q", transport: transport_for("200", body)).results
 
     expect(results.first.title).to eq("a b")
     expect(results.first.snippet).to eq("linha nova")
@@ -57,7 +57,7 @@ RSpec.describe BentoTool::WebSearch do
       </td>
     HTML
 
-    results = described_class.call("q", transport: transport_for("200", real_html))
+    results = described_class.call("q", transport: transport_for("200", real_html)).results
 
     expect(results.size).to eq(1)
     expect(results.first.url).to eq("https://pt.wikihow.com/Podar-Tomates")
@@ -78,23 +78,55 @@ RSpec.describe BentoTool::WebSearch do
       end
     end
 
-    results = described_class.call("q", transport: transport)
+    results = described_class.call("q", transport: transport).results
 
     expect(seen).to match_array(%w[lite.duckduckgo.com www.bing.com])
     expect(results.size).to eq(1)
     expect(results.first.title).to eq("achado no bing")
   end
 
-  it "devolve lista vazia quando o transporte não responde 2xx em todas as fontes" do
-    results = described_class.call("q", transport: transport_for("403", "denied"))
+  # CHANGED 2026-07-28. This used to assert an empty array, which WAS the bug: a
+  # refusal and an empty result set were the same value, so Bento could not tell
+  # them apart. The Outcome now carries the reason.
+  it "reporta http_error quando o transporte nao responde 2xx" do
+    outcome = described_class.call("q", transport: transport_for("403", "denied"))
 
-    expect(results).to eq([])
+    expect(outcome.results).to eq([])
+    expect(outcome.attempts.values.map(&:status).uniq).to eq([ :http_error ])
+    expect(outcome.attempts[:ddg].detail).to include("403")
   end
 
-  it "devolve lista vazia quando nenhuma fonte traz resultados" do
-    transport = ->(_uri) { Struct.new(:code, :body).new("200", "<html></html>") }
+  it "distingue nada-encontrado de pagina-que-nao-percebi" do
+    tiny = ->(_uri) { Struct.new(:code, :body).new("200", "<html></html>") }
+    empty = described_class.call("q", transport: tiny)
+    expect(empty.results).to eq([])
+    expect(empty.attempts[:ddg].status).to eq(:no_results)
 
-    expect(described_class.call("q", transport: transport)).to eq([])
+    # A large page with no matching links means the PARSER is stale, not the web.
+    big_body = "<html>" + ("x" * described_class::MIN_PARSABLE_BYTES) + "</html>"
+    big = ->(_uri) { Struct.new(:code, :body).new("200", big_body) }
+    stale = described_class.call("q", transport: big)
+    expect(stale.results).to eq([])
+    expect(stale.attempts[:ddg].status).to eq(:unparsed)
+    expect(stale.attempts[:ddg].detail).to include("formato")
+  end
+
+  it "distingue um bloqueio anti-bot de uma busca vazia" do
+    challenge = "<html><body>Are you a robot? captcha</body></html>"
+    transport = ->(_uri) { Struct.new(:code, :body).new("200", challenge) }
+    outcome = described_class.call("q", transport: transport)
+
+    expect(outcome.results).to eq([])
+    expect(outcome.attempts[:ddg].status).to eq(:blocked)
+  end
+
+  it "distingue a internet inacessivel de uma busca vazia" do
+    transport = ->(_uri) { raise Errno::ECONNREFUSED }
+    outcome = described_class.call("q", transport: transport)
+
+    expect(outcome.results).to eq([])
+    expect(outcome.attempts[:ddg].status).to eq(:unreachable)
+    expect(outcome.attempts[:ddg].detail).to include("ECONNREFUSED")
   end
 
   it "usa o transporte padrão (Net::HTTP) quando nenhum é injetado" do
@@ -107,14 +139,14 @@ RSpec.describe BentoTool::WebSearch do
     end.new
     allow(Net::HTTP).to receive(:new).and_return(fake)
 
-    expect(described_class.call("q")).to eq([])
+    expect(described_class.call("q").results).to eq([])
   end
 
   it "mantém o href bruto quando o redirect do Bing não pode ser decodificado" do
     body = "<li class=\"b_algo\"><h2><a href=\"https://www.bing.com/ck/a?u=nao-base64\">t</a></h2>" \
            "<div class=\"b_caption\"><p>s</p></div></li>"
 
-    results = described_class.call("q", transport: transport_for("200", body))
+    results = described_class.call("q", transport: transport_for("200", body)).results
 
     expect(results.first.url).to eq("https://www.bing.com/ck/a?u=nao-base64")
   end
@@ -123,7 +155,7 @@ RSpec.describe BentoTool::WebSearch do
     body = "<li class=\"b_algo\"><h2><a href=\"http://[quebrada\">t</a></h2>" \
            "<div class=\"b_caption\"><p>s</p></div></li>"
 
-    results = described_class.call("q", transport: transport_for("200", body))
+    results = described_class.call("q", transport: transport_for("200", body)).results
 
     expect(results.first.url).to eq("http://[quebrada")
   end

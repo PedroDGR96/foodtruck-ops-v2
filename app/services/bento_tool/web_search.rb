@@ -8,30 +8,89 @@ require "base64"
 class BentoTool
   # Minimal HTML-search scraper for the @tool:web_search surface. The container
   # has plain internet (verified at runtime), so search is viable: DDG Lite
-  # answers with real results once a browser User-Agent is sent, and Bing's
-  # static HTML is the fallback. Both are static-HTML, no JS. The transport is
-  # injectable so specs never touch the network; a source that fails (non-2xx,
-  # challenge, no results) is skipped and the others get a chance — a total
-  # miss reports "sem resultados" rather than raising, so Bento can say the
-  # truth and move on.
+  # answers with real results once a browser User-Agent is sent.
+  #
+  # WHY THIS CLASS CARRIES DIAGNOSTICS
+  #
+  # The previous version rescued every failure to `[]`, so "the site refused me",
+  # "the site's markup changed", "the search genuinely found nothing" and "there
+  # is no internet" all reached Bento as the same empty array. She then reported
+  # all four as "sem resultados ou bloqueio", which is a sentence she cannot act
+  # on and cannot reason from — she would conclude the information does not exist
+  # when in fact nobody let her look. A tool that misreports WHY it failed is
+  # worse than no tool, because both of us then reason from a false premise.
+  #
+  # So every attempt now reports a status, and Bento is told the real reason.
   class WebSearch
     BING_URL = "https://www.bing.com/search"
     DDG_LITE_URL = "https://lite.duckduckgo.com/lite/"
     TIMEOUT = 12
     LIMIT = 5
 
+    # A fetched page this large that yields zero parsed links is almost certainly
+    # a markup change, not an empty result set. This threshold is what lets the
+    # two be told apart.
+    MIN_PARSABLE_BYTES = 3_000
+
+    # Markers that mean "you were refused", as opposed to "there was nothing".
+    BLOCK_MARKERS = [
+      "unusual traffic",
+      "are you a robot",
+      "captcha",
+      "challenge-form",
+      "cf-browser-verification",
+      "enable javascript and cookies"
+    ].freeze
+
     Result = Data.define(:title, :url, :snippet)
 
-    def self.call(query, transport: nil)
-      results = source_results(:ddg, query, transport) + source_results(:bing, query, transport)
-      results.uniq { |result| result.url }.first(LIMIT)
+    # A per-source attempt: the results it produced, and why it produced them.
+    Attempt = Data.define(:status, :detail, :results)
+
+    # The whole search: the merged results, plus every source's account of itself.
+    Outcome = Data.define(:results, :attempts)
+
+    class FetchError < StandardError
+      attr_reader :code
+
+      def initialize(message, code: nil)
+        super(message)
+        @code = code
+      end
     end
 
-    def self.source_results(source, query, transport)
+    class BlockedError < StandardError; end
+
+    def self.call(query, transport: nil)
+      attempts = { ddg: attempt(:ddg, query, transport), bing: attempt(:bing, query, transport) }
+      merged = attempts.values.flat_map(&:results).uniq { |r| r.url }.first(LIMIT)
+      Outcome.new(results: merged, attempts: attempts)
+    end
+
+    def self.attempt(source, query, transport)
       html = html_for(source, query, transport)
-      source == :bing ? parse_bing(html) : parse_ddg(html)
-    rescue StandardError
-      []
+      results = source == :bing ? parse_bing(html) : parse_ddg(html)
+
+      if results.empty? && html.length >= MIN_PARSABLE_BYTES
+        Attempt.new(status: :unparsed,
+                    detail: "a página veio com #{html.length} bytes e zero links bateram — " \
+                            "o formato do site provavelmente mudou",
+                    results: [])
+      elsif results.empty?
+        Attempt.new(status: :no_results,
+                    detail: "a busca rodou e não havia nada para #{query.inspect}",
+                    results: [])
+      else
+        Attempt.new(status: :ok, detail: "#{results.length} resultados", results: results)
+      end
+    rescue BlockedError => e
+      Attempt.new(status: :blocked, detail: e.message, results: [])
+    rescue FetchError => e
+      Attempt.new(status: :http_error, detail: e.message, results: [])
+    rescue StandardError => e
+      Attempt.new(status: :unreachable,
+                  detail: "#{e.class}: #{e.message.to_s[0, 120]}",
+                  results: [])
     end
 
     def self.html_for(source, query, transport)
@@ -42,9 +101,15 @@ class BentoTool
 
     def self.fetch(uri, transport)
       response = (transport || default_transport).call(uri)
-      raise "HTTP #{response.code}" unless response.code.to_i.between?(200, 299)
+      code = response.code.to_i
+      raise FetchError.new("o buscador respondeu HTTP #{code}", code: code) unless code.between?(200, 299)
 
-      response.body.to_s.encode("UTF-8", invalid: :replace, undef: :replace)
+      body = response.body.to_s.encode("UTF-8", invalid: :replace, undef: :replace)
+      lowered = body.downcase
+      marker = BLOCK_MARKERS.find { |m| lowered.include?(m) }
+      raise BlockedError, "o buscador recusou-me (marcador #{marker.inspect}) — anti-bot, não é falta de resultados" if marker
+
+      body
     end
 
     def self.default_transport
@@ -88,7 +153,7 @@ class BentoTool
     def self.strip_tags(text)
       CGI.unescapeHTML(text.gsub(/<[^>]*>/, ""))
          .gsub(/&nbsp;/i, " ")
-         .gsub("\u00A0", " ")
+         .gsub(" ", " ")
          .gsub(/\s+/, " ")
          .strip
     end

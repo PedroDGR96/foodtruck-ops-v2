@@ -170,15 +170,51 @@ class BentoTool
     raise "informe query" if query.blank?
     return "pesquisa web desativada (BENTO_WEB_SEARCH_ENABLED)" unless web_search_enabled?
 
-    results = BentoTool::WebSearch.call(query)
-    return "sem resultados ou bloqueio na resposta da busca" if results.empty?
+    outcome = BentoTool::WebSearch.call(query)
+    return render_results(outcome.results) if outcome.results.any?
 
+    render_search_failure(query, outcome)
+  end
+
+  def self.render_results(results)
     results.first(BentoTool::WebSearch::LIMIT).map do |result|
       line = "· #{result.title}\n  #{result.url}"
       snippet = result.snippet.to_s.strip
       snippet.empty? ? line : "#{line}\n  #{snippet}"
     end.join("\n")
   end
+
+  # Say WHY the search came back empty, in words she can act on. The old version
+  # collapsed every cause into one sentence, which taught her to conclude that
+  # information does not exist when in fact nobody had let her look.
+  def self.render_search_failure(query, outcome)
+    lines = [ "A busca não devolveu nada. Isto é o que aconteceu, por fonte:" ]
+    outcome.attempts.each do |source, attempt|
+      lines << "  · #{source}: #{SEARCH_FAILURE_PT.fetch(attempt.status, attempt.status.to_s)}"
+    end
+
+    if outcome.attempts.values.all? { |a| a.status == :no_results }
+      lines << "→ As duas buscas rodaram e realmente não havia nada para #{query.inspect}."
+    elsif outcome.attempts.values.any? { |a| a.status == :unparsed }
+      lines << "→ Pelo menos um site devolveu uma página que o meu parser não leu. " \
+               "Isso é um bug do meu lado, não falta de resultado — avisa o Pedro."
+    elsif outcome.attempts.values.any? { |a| a.status == :blocked }
+      lines << "→ O buscador me recusou. Isso é bloqueio anti-bot, " \
+               "NÃO ausência de resultados. Tenta mais tarde ou por outra via."
+    end
+    lines.join("\n")
+  end
+
+  # Distinct, honest wording per cause. No two of these may collapse into
+  # "no results", because that is the claim she would then believe.
+  SEARCH_FAILURE_PT = {
+    ok: "ok",
+    no_results: "a busca rodou e não havia nada",
+    unparsed: "respondeu, mas o formato mudou e não consegui ler os resultados",
+    blocked: "recusou-me (anti-bot) — não é falta de resultados",
+    http_error: "erro do servidor de busca",
+    unreachable: "não consegui alcançar a internet"
+  }.freeze
 
   def self.run_memory_add(args)
     kind = args["kind"].to_s == "self_save" ? :self_save : :belief
