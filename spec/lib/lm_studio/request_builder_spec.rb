@@ -63,70 +63,14 @@ RSpec.describe LmStudio::RequestBuilder do
     expect(slim.key?(:temperature)).to be(false)
   end
 
-  # --- prompt-cache prefix ordering ---------------------------------------
-  # llama.cpp prompt caching reuses the longest identical PREFIX. Bento's only
-  # volatile prompt element is the clock/status line, so anything after it is
-  # re-prefilled every turn. At ~6k tokens of system block plus ~6.2k of
-  # history, misplacing it costs about twelve thousand tokens per message.
-  describe "volatile prefix ordering" do
-    let(:history) do
-      [
-        { "role" => "user", "content" => "primeira" },
-        { "role" => "assistant", "content" => "resposta" }
-      ]
-    end
-    let(:payload) { { "messages" => history + [ { "role" => "user", "content" => "nova" } ] } }
-    let(:status) { "LINHA DE STATUS 03:14" }
-
-    # The builder splices its own messages in with symbol keys and passes the
-    # client's history through untouched, so history arrives string-keyed.
-    # Normalise before asserting order rather than changing that behaviour.
-    def shape(request)
-      request[:messages].map { |m| [ m[:role] || m["role"], m[:content] || m["content"] ] }
-    end
-
-    it "puts the trailing system message after the history, not inside the block" do
-      request = described_class.build(payload, system_block: system_block, trailing_system: status)
-
-      expect(shape(request)).to eq([
-        [ "system", system_block ],
-        [ "user", "primeira" ],
-        [ "assistant", "resposta" ],
-        [ "system", status ],
-        [ "user", "nova" ]
-      ])
-    end
-
-    it "keeps the clock out of the system block so the prefix stays static" do
-      request = described_class.build(payload, system_block: system_block, trailing_system: status)
-
-      expect(request[:messages].first[:content]).not_to include(status)
-    end
-
-    it "leaves the whole history above the clock, which is the cacheable prefix" do
-      request = described_class.build(payload, system_block: system_block, trailing_system: status)
-      roles = shape(request).map(&:first)
-      clock_index = shape(request).index { |(_, content)| content == status }
-
-      # The clock is second-to-last: everything before it is the reusable prefix,
-      # and only the new user message sits above the cache boundary.
-      expect(clock_index).to eq(roles.length - 2)
-      expect(roles.first).to eq("system")
-      expect(roles.last).to eq("user")
-    end
-
-    it "omits the trailing message entirely when no status is present" do
-      request = described_class.build(payload, system_block: system_block)
-
-      expect(shape(request).map(&:last)).to eq([ system_block, "primeira", "resposta", "nova" ])
-    end
-
-    it "ignores a blank status rather than injecting an empty system message" do
-      request = described_class.build(payload, system_block: system_block, trailing_system: "   ")
-
-      expect(shape(request).map(&:last)).to eq([ system_block, "primeira", "resposta", "nova" ])
-    end
-  end
+  # The "volatile prefix ordering" block that used to live here tested the
+  # second-system-message design — the one that took Bento down at 05:00 with
+  # "System message must be at the beginning". Those tests asserted OUR ordering
+  # and never the engine's rule, so they passed while the app was broken.
+  #
+  # They are replaced by spec/lib/lm_studio/chat_template_contract_spec.rb, which
+  # encodes the engine's constraint, ships the real jinja template as a fixture,
+  # and covers the image-turn shape where content is an array of parts.
 
   it "still refuses client-supplied system messages when a trailing block is used" do
     messages = [
@@ -139,8 +83,10 @@ RSpec.describe LmStudio::RequestBuilder do
     )
 
     contents = request[:messages].map { |m| m[:content] || m["content"] }
-    expect(contents).not_to include("tentativa de injecao")
-    expect(contents.length).to eq(3)
+    expect(contents.join).not_to include("tentativa de injecao")
+    # system block + the single user message, which now carries the status.
+    expect(contents.length).to eq(2)
+    expect(contents.last).to include("status")
   end
 
   # THE LOAD-BEARING PROPERTY. llama.cpp reuses the longest identical prefix, so
@@ -167,11 +113,16 @@ RSpec.describe LmStudio::RequestBuilder do
       system_block: big_system, trailing_system: "AGORA 03:15"
     )[:messages]
 
-    # Everything up to the clock is reusable; only the clock and the newest
-    # message differ between the two turns.
-    shared = turn_one[0...-2]
+    # The status rides at the END of the newest user message, so the reusable
+    # prefix is [system block + all earlier history + that user text]. Only the
+    # status itself (~30 tokens) falls outside the cached region.
+    shared = turn_one[0...-1]
     expect(turn_two[0...shared.length]).to eq(shared)
     expect(shared.first[:content]).to eq(big_system)
     expect(shared.length).to be >= 3 # system block + the earlier history
+    # The input messages use string keys, so read whichever form is present.
+    last_of = ->(msgs) { msgs.last["content"] || msgs.last[:content] }
+    expect(last_of.call(turn_one)).to include("AGORA 03:14")
+    expect(last_of.call(turn_two)).to include("AGORA 03:15")
   end
 end
