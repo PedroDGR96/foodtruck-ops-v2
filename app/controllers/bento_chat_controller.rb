@@ -1,3 +1,5 @@
+require "digest"
+
 class BentoChatController < ApplicationController
   layout "console"
 
@@ -181,6 +183,26 @@ class BentoChatController < ApplicationController
       system_block += BentoWorld.block(mode: normalized_chat_mode)
     end
 
+
+    # SYSTEM-BLOCK STABILITY INSTRUMENTATION.
+    #
+    # The cacheable-prefix fix moved the clock out of the cached block, which
+    # turned a GUARANTEED break every turn into a CONDITIONAL one. Big Pickle
+    # is right that the condition is unmeasured: the block still contains
+    # BentoSelfNotes.read_all (which BENTO HERSELF writes via @belief /
+    # @self_save), files_context (a digest of the on-disk file set), and
+    # BentoWorld.block. Any belief she records, any file created or removed,
+    # and the prefix is invalidated -- with nothing anywhere saying so.
+    #
+    # So: hash the system block on every request and log whether it matches the
+    # previous one. Turns the cache from "measured once, under ideal
+    # conditions" into something visible per turn. If the hit rate collapses in
+    # real use, the fix is wrong in practice and this is what will have shown
+    # it -- not a 40-second reply someone eventually blames on "the cache".
+    #
+    # Only the digest is logged. Never the block itself: it carries her soul,
+    # her memory, and the tenant's conversation.
+    log_system_block_stability(system_block)
 
     payload = LmStudio::RequestBuilder.build(
       {
@@ -422,6 +444,28 @@ class BentoChatController < ApplicationController
         end
       end
     end
+  end
+
+  # Digest-of-digest, per the pattern BentoStatus already uses for its probe
+  # cache. Short, stable across processes, and it never reveals content.
+  def log_system_block_stability(system_block)
+    digest = Digest::SHA256.hexdigest(system_block.to_s)[0, 16]
+    previous = self.class.last_system_block_digest
+    changed = previous.present? && previous != digest
+    self.class.last_system_block_digest = digest
+    if previous.blank?
+      Rails.logger.info("bento_prefix: system block established digest=#{digest} chars=#{system_block.to_s.bytesize}")
+    elsif changed
+      Rails.logger.warn("bento_prefix: system block CHANGED digest=#{digest} chars=#{system_block.to_s.bytesize} (previous #{previous}) -- cache will miss this turn")
+    end
+  end
+
+  def self.last_system_block_digest
+    @last_system_block_digest
+  end
+
+  def self.last_system_block_digest=(value)
+    @last_system_block_digest = value
   end
 
   def files_context
