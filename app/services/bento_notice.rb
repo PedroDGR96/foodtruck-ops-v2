@@ -35,13 +35,24 @@ class BentoNotice
     # Writes the notice text. Refuses a blank or oversized note, exactly like
     # BentoSelfNotes, so a malformed notice cannot break the render path.
     def publish(text)
-      text = text.to_s.strip
+      # Do not trust the caller's encoding. The first caller was an inline
+      # `rails runner` string, which Ruby hands over as ASCII-8BIT, and
+      # writing that into a UTF-8 file raised Encoding::UndefinedConversionError
+      # on the first accented character -- leaving a zero-byte notice that looked
+      # published and reached Bento as nothing at all.
+      #
+      # Bento writes Portuguese. Her text will arrive from a job, a runner, an
+      # HTTP request or a file, and more than one of those is not UTF-8. Assume
+      # UTF-8 bytes, then scrub anything genuinely invalid.
+      text = text.to_s.dup.force_encoding(Encoding::UTF_8)
+      text = text.scrub("") unless text.valid_encoding?
+      text = text.strip
       return false if text.blank?
 
       path.dirname.mkpath
       header = "# One-shot notice. Shown once, at the end of the conversation.\n" \
                "# Deleted the moment Bento has had a chance to read it.\n\n"
-      path.write("#{header}#{text}\n", encoding: "UTF-8")
+      path.binwrite("#{header}#{text}\n".dup.force_encoding(Encoding::UTF_8))
       true
     end
 
