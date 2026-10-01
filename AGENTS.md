@@ -23,6 +23,18 @@ docker compose --profile test run --rm \
 - The app role needs `CONNECT` on the test DB (granted by `bin/ci`); if a fresh DB is used, run
   `docker compose run --rm --no-deps -e DATABASE_URL=postgresql://app_owner:app_owner@db:5432/bentolocal_ops_test?sslmode=require test bin/db-prepare`
   then `psql "$DATABASE_URL" -c "GRANT CONNECT ON DATABASE bentolocal_ops_test TO app;"`.
+- **Backups must run as a BYPASSRLS role.** Every tenant table has `FORCE ROW LEVEL SECURITY`
+  (`lib/tenancy/tenant_rls.rb:22`), so the policy also binds the table owner. `app_owner` works for
+  `pg_dump` only because it is a superuser (`rolsuper = t`, `rolbypassrls = t`) — that is also why the
+  `db-prepare` credential above dumps correctly. **Dumping as `app` does not silently produce an empty
+  backup:** `pg_dump` exits `1` with `query would be affected by row-level security policy for table
+  "audit_logs"`. The residue is a **partial file that is missing every tenant table** and is already
+  written before the abort — its size just tracks the scope you asked for (tens of bytes with
+  `--table=<one tenant table>`, ~118 KB for a full schema dump).
+  - Any backup wrapper **must check the exit code and must count rows**, never file size or existence.
+  - If `rolsuper` is ever dropped from `app_owner` (a reasonable hardening step), the only documented
+    credential in this file stops producing complete dumps, and the failure becomes a loud `exit 1`
+    that a `|| true` or `set +e` wrapper would turn back into the silent empty backup.
 
 ## Run the full CI gate (lint + security + tests + coverage)
 ```bash

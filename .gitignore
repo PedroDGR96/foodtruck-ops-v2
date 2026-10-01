@@ -44,3 +44,9 @@ t12-mock-adapters
 # never committed).
 /config/bento/memory-mode
 /config/bento/self-notes/
+
+# Per-business identity profiles. One directory per tenant uuid. These are
+# the isolation boundary -- the thing that stops one tenant's identity leaking
+# into another's -- so they are DATA, not code, and must never enter git
+# history. `git add -A` swept all 504 of them in once; they are ignored now.
+/config/bento/profiles/

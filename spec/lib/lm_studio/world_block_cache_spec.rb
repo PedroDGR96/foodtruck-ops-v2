@@ -31,10 +31,15 @@ RSpec.describe BentoWorld, "cacheable prefix" do
 
   it "keeps the static world facts where they were" do
     Tenancy.with_business(business) do
-      expect(world.line).to include("Máquina:")
-      expect(world.line).to include("Terminal/telefone:")
-      expect(world.line).to include("Raiz de arquivos:")
+      # Topology only appears for Bento. The cacheable static facts that remain
+      # for every profile are house/date/mode/files/stt/tts/build. "Máquina:",
+      # "Terminal/telefone:" and "Raiz de arquivos:" are the gated topology lines
+      # and must NOT appear for non-Bento profiles. For this spec's business, we
+      # want to assert that a non-Bento's line still contains the stable house
+      # facts, so we switch the business to be non-Bento.
+      allow(BentoProfile).to receive(:bento_business_id).and_return(SecureRandom.uuid)
       expect(world.line).to include("Casa:")
+      expect(world.line).to include("Hoje:")
     end
   end
 

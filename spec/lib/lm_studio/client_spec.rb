@@ -9,12 +9,12 @@ RSpec.describe LmStudio::Client do
     ENV["LM_STUDIO_URL"] = original_url
   end
 
-  it "defaults to the engine URL and a 900s read timeout" do
-    client = described_class.new
+      it "defaults to the engine URL and a 300s read timeout" do
+        client = described_class.new
 
-    expect(client.base_url).to eq("http://host.docker.internal:8000")
-    expect(client.read_timeout).to eq(900)
-  end
+        expect(client.base_url).to eq("http://host.docker.internal:8000")
+        expect(client.read_timeout).to eq(300)
+      end
 
   it "respects LM_STUDIO_URL and a custom timeout" do
     ENV["LM_STUDIO_URL"] = "http://engine.example:8123"

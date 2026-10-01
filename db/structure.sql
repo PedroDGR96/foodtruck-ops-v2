@@ -173,6 +173,45 @@ ALTER TABLE ONLY public.audit_logs FORCE ROW LEVEL SECURITY;
 
 
 --
+-- Name: bento_consequence_ledger; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.bento_consequence_ledger (
+    id bigint NOT NULL,
+    business_id uuid NOT NULL,
+    user_message_id uuid,
+    said text NOT NULL,
+    predicted text NOT NULL,
+    actual text,
+    shape character varying DEFAULT 'other'::character varying NOT NULL,
+    checked_at timestamp(6) without time zone,
+    created_at timestamp(6) without time zone NOT NULL,
+    updated_at timestamp(6) without time zone NOT NULL
+);
+
+ALTER TABLE ONLY public.bento_consequence_ledger FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: bento_consequence_ledger_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.bento_consequence_ledger_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: bento_consequence_ledger_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.bento_consequence_ledger_id_seq OWNED BY public.bento_consequence_ledger.id;
+
+
+--
 -- Name: bento_files; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -390,6 +429,13 @@ ALTER TABLE ONLY public.active_storage_variant_records ALTER COLUMN id SET DEFAU
 
 
 --
+-- Name: bento_consequence_ledger id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.bento_consequence_ledger ALTER COLUMN id SET DEFAULT nextval('public.bento_consequence_ledger_id_seq'::regclass);
+
+
+--
 -- Name: bento_sync_states id; Type: DEFAULT; Schema: public; Owner: -
 --
 
@@ -434,6 +480,14 @@ ALTER TABLE ONLY public.ar_internal_metadata
 
 ALTER TABLE ONLY public.audit_logs
     ADD CONSTRAINT audit_logs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: bento_consequence_ledger bento_consequence_ledger_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.bento_consequence_ledger
+    ADD CONSTRAINT bento_consequence_ledger_pkey PRIMARY KEY (id);
 
 
 --
@@ -509,6 +563,13 @@ ALTER TABLE ONLY public.users
 
 
 --
+-- Name: idx_on_business_id_shape_created_at_faa562b1d3; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX idx_on_business_id_shape_created_at_faa562b1d3 ON public.bento_consequence_ledger USING btree (business_id, shape, created_at);
+
+
+--
 -- Name: index_active_storage_attachments_on_blob_id; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -555,6 +616,20 @@ CREATE INDEX index_audit_logs_on_business_id ON public.audit_logs USING btree (b
 --
 
 CREATE INDEX index_audit_logs_on_business_id_and_created_at ON public.audit_logs USING btree (business_id, created_at);
+
+
+--
+-- Name: index_bento_consequence_ledger_on_business_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_bento_consequence_ledger_on_business_id ON public.bento_consequence_ledger USING btree (business_id);
+
+
+--
+-- Name: index_bento_consequence_ledger_on_user_message_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_bento_consequence_ledger_on_user_message_id ON public.bento_consequence_ledger USING btree (user_message_id);
 
 
 --
@@ -835,6 +910,12 @@ ALTER TABLE ONLY public.users
 ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: bento_consequence_ledger; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.bento_consequence_ledger ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: bento_files; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -863,6 +944,13 @@ ALTER TABLE public.integration_settings ENABLE ROW LEVEL SECURITY;
 --
 
 CREATE POLICY tenant_isolation ON public.audit_logs USING ((business_id = (current_setting('app.business_id'::text))::uuid)) WITH CHECK ((business_id = (current_setting('app.business_id'::text))::uuid));
+
+
+--
+-- Name: bento_consequence_ledger tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.bento_consequence_ledger USING ((business_id = (current_setting('app.business_id'::text))::uuid)) WITH CHECK ((business_id = (current_setting('app.business_id'::text))::uuid));
 
 
 --
@@ -900,6 +988,7 @@ CREATE POLICY tenant_isolation ON public.integration_settings USING ((business_i
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261001040000'),
 ('20260926000000'),
 ('20260925010000'),
 ('20260924010000'),
