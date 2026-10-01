@@ -83,11 +83,27 @@ class BentoPromptJob < ApplicationJob
 
     user_message.update!(generation_status: BentoMessage::GENERATION_RUNNING)
 
+    # NOTE: BentoConsequenceLedgerResolver used to run here. It was moved to
+    # BentoChatController, which persists the user message and builds the payload
+    # that this job merely replays. Closing the entry here was a reply too late:
+    # by the time the job ran, the recall she is about to be given had already
+    # been rendered and frozen into `options["payload"]`, so the freshly checked
+    # record could never appear in the turn it belonged to.
+    #
+    # It must NOT be reintroduced here as well: the controller already did it, and
+    # a second call would find nothing pending, which would hide the bug rather
+    # than cause it.
+
     Current.chat_mode = options["chat_mode"].presence || "smart"
     payload = options.fetch("payload").deep_symbolize_keys
 
     reply = LmStudio::Registry.adapter_for(:lm_studio).chat(payload)
-    reply = run_tool_rounds(payload, reply, read_only: user_message.user&.read_only?)
+    # read_only is a property of the SENDER, and the profile's own flag is a
+    # second, independent door. Either one closes it: a read-only profile is
+    # refused memory_add even when the person typing is a full writer, which
+    # is the case the YAML flag was written for and could not enforce.
+    read_only = user_message.user&.read_only? || BentoProfile.current.read_only?
+    reply = run_tool_rounds(payload, reply, read_only: read_only)
     process_reply(user_message, reply, payload: payload)
   end
 
@@ -109,8 +125,14 @@ class BentoPromptJob < ApplicationJob
       results = calls.map do |call|
         if call[:error]
           BentoTool::Result.failure(call[:name], call[:error])
-        elsif read_only && call[:name] == "memory_add"
-          BentoTool::Result.failure(call[:name], "sessão somente-leitura não grava memória")
+        elsif !BentoTool.known?(call[:name])
+          # Checked before the read-only branch on purpose. `writing?` is
+          # fail-closed, so it answers "yes" for a tool that does not exist --
+          # correct for refusing it, wrong for naming it. Without this order an
+          # invented tool came back as "this tool writes".
+          BentoTool::Result.failure(call[:name], "ferramenta desconhecida")
+        elsif read_only && BentoTool.writing?(call[:name])
+          BentoTool::Result.failure(call[:name], "sessão somente-leitura: esta ferramenta escreve")
         else
           BentoTool.execute(call[:name], call[:args])
         end
@@ -159,7 +181,7 @@ class BentoPromptJob < ApplicationJob
       # existing row, so persisting a chopped answer first would make its own
       # replacement impossible.
       if truncated_by_budget?(reply) && payload
-        retry_reply = retry_with_more_budget(payload)
+        retry_reply = retry_with_more_budget(escalate_budget(payload))
         if retry_reply&.success? && !truncated_by_budget?(retry_reply)
           # One retry with real headroom is the honest fix; substituting the
           # reasoning text would show Bento's private thinking as her answer.
@@ -170,7 +192,7 @@ class BentoPromptJob < ApplicationJob
       assistant = persist_assistant(user_message, reply)
       if assistant.nil?
         # Nothing visible came back — the budget was spent on reasoning.
-        retry_reply = retry_with_more_budget(payload) if payload
+        retry_reply = retry_with_more_budget(escalate_budget(payload)) if payload
         return process_reply(user_message, retry_reply) if retry_reply && retry_reply.success?
       end
 
@@ -194,10 +216,35 @@ class BentoPromptJob < ApplicationJob
   # Re-asks the engine once with a much larger budget. Reasoning models emit
   # `reasoning_content` first; when that eats the whole allowance the visible
   # `content` is empty, and when it merely fills it the answer is chopped
-  # mid-sentence. The floor sits above DEFAULT_MAX_TOKENS (16_000) so a retry is
-  # always a real increase and never a no-op. Returns nil when there is nothing
-  # to retry, so the caller keeps the original reply.
-  EMPTY_RETRY_BUDGET = 24_000
+  # mid-sentence. Returns nil when there is nothing to retry, so the caller keeps
+  # the original reply.
+  #
+  # Raised to 40_000 on 2026-10-01. It used to equal MAX_MAX_TOKENS (32_000),
+  # which quietly disabled the safety net it exists to provide: the retry takes
+  # `max(payload budget, EMPTY_RETRY_BUDGET)`, so a reply already cut at the
+  # ceiling was re-asked at the identical budget and cut again, every time.
+  # EMPTY_RETRY_BUDGET is therefore the retry's TARGET, and the escalation is
+  # done by RETRY_HEADROOM so a ceiling-level truncation still gets a real step up.
+  EMPTY_RETRY_BUDGET = 40_000
+
+  # Added on top of whatever budget already failed, so the retry is genuinely
+  # larger even when the first attempt already asked for the ceiling. This is the
+  # half of the fix that the constant alone could not provide.
+  RETRY_HEADROOM = 4_000
+
+  # Hard stop for the retry, and the reason it is not simply "ceiling + headroom".
+  #
+  # The 27B runs with a 48_896-token context. Her real prompt measures ~5_700
+  # tokens, so asking for 40_000 + 4_000 = 44_000 would put prompt + completion at
+  # ~49_700 and overflow the window -- the engine would reject the request and the
+  # retry would trade a truncated reply for a hard error.
+  #
+  # 43_000 leaves ~5_900 for the prompt: still a real step up from the 40_000
+  # ceiling that failed, and inside the window for the prompt actually measured.
+  # This is the internal escalation, so it is allowed to exceed the caller-facing
+  # MAX_MAX_TOKENS (which only clamps what a client may ASK for); it is not
+  # allowed to exceed what the model can accept.
+  MAX_RETRY_MAX_TOKENS = 43_000
 
   # True when the engine stopped because it ran out of allowance rather than
   # because it finished. `finish_reason` is "length" in that case; a clean stop is
@@ -209,13 +256,41 @@ class BentoPromptJob < ApplicationJob
     reply.body.dig("choices", 0, "finish_reason") == "length"
   end
 
+  # Works out the budget the retry should ASK for. Separate from
+  # `retry_with_more_budget`, which only performs the call, because the escalation
+  # has to be visible in the payload the caller hands over -- a retry that computed
+  # its own bigger budget was untestable and, worse, unobservable: a stub or a log
+  # line at the call site showed the original ceiling going out the door.
+  #
+  # The budget key arrives as a STRING, because the payload round-trips through
+  # JSON (built in the controller, handed to Sidekiq, read back here). Reading it
+  # with a symbol -- `payload[:max_tokens]` -- silently yielded 0 on every call,
+  # so the retry was always `max(0 + headroom, EMPTY_RETRY_BUDGET)` == the very
+  # ceiling that had just failed: the rescue was a no-op for the only case it
+  # exists for. Which form to read AND to write must both follow the payload, or
+  # the retry carries a symbol and a string key at once and serialises
+  # `max_tokens` twice.
+  def escalate_budget(payload)
+    return nil if payload.blank?
+
+    escalated = payload.to_h.deep_dup
+    key = payload.to_h.key?("max_tokens") ? "max_tokens" : :max_tokens
+    asked_for = payload.to_h[key].to_i
+
+    escalated[key] = [ asked_for + RETRY_HEADROOM, EMPTY_RETRY_BUDGET ]
+      .max
+      .clamp(0, MAX_RETRY_MAX_TOKENS)
+    escalated
+  end
+
   def retry_with_more_budget(payload)
     return nil if payload.blank?
 
-    retry_payload = payload.to_h.deep_dup
-    retry_payload[:max_tokens] = [ retry_payload[:max_tokens].to_i, EMPTY_RETRY_BUDGET ].max
-    Rails.logger.info("bento_prompt_job: resposta sem conteúdo visível — repetindo com max_tokens=#{retry_payload[:max_tokens]}")
-    reply = LmStudio::Registry.adapter_for(:lm_studio).chat(retry_payload)
+    Rails.logger.info(
+      "bento_prompt_job: resposta sem conteúdo visível — repetindo com max_tokens=" \
+      "#{payload.to_h[:max_tokens] || payload.to_h["max_tokens"]}"
+    )
+    reply = LmStudio::Registry.adapter_for(:lm_studio).chat(payload)
     visible_content(reply).present? ? reply : nil
   rescue StandardError => e
     Rails.logger.warn("bento_prompt_job: repetição com orçamento maior falhou: #{e.message.to_s[0, 120]}")

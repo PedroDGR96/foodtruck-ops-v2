@@ -108,11 +108,23 @@ class BentoMemoryCompactor
     false
   end
 
+  # Appended when the rendered source was longer than INPUT_CAP. Without it the
+  # archived `body` looks like a complete transcript and is not: a real month of
+  # Bento's traffic is ~1.2M characters against a 20_000 cap, so the copy is
+  # ~1.6% of the original. The source rows are deleted in the same transaction,
+  # so the difference between "archived the whole month" and "kept the first
+  # 20k characters" has to be visible on the row itself.
+  TRUNCATION_NOTICE = "\n\n[TRUNCADO — o texto-fonte excedeu o limite do arquivo; esta é uma cópia parcial]"
+
   def render_body(rows)
-    rows.each_with_object(+"") do |message, body|
+    rendered = rows.each_with_object(+"") do |message, body|
       body << "### #{message.created_at.strftime('%d/%m/%Y')}\n"
       body << "#{message.role == 'user' ? 'EU' : 'Bento'}: #{message.content}\n\n"
-    end.truncate(INPUT_CAP, omission: "")
+    end
+
+    return rendered if rendered.length <= INPUT_CAP
+
+    rendered[0, INPUT_CAP - TRUNCATION_NOTICE.length].rstrip + TRUNCATION_NOTICE
   end
 
   def prompt(body)

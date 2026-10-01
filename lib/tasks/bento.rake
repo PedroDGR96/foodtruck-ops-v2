@@ -31,7 +31,22 @@ namespace :bento do
       raise "bento:memory:sync needs a business_id (Business.find_by(id: ...)) found nothing for #{args[:business_id].inspect}" unless business
 
       dir = args[:dir].presence
-      dir ||= File.join(ENV["BENTO_RUNTIME_DIR"].to_s, "memory") if ENV["BENTO_RUNTIME_DIR"].present?
+      # Bug 2026-09-30. This used to be:
+      #
+      #   dir ||= File.join(ENV["BENTO_RUNTIME_DIR"].to_s, "memory") if ENV[...].present?
+      #
+      # The `.to_s` is what made it wrong. If BENTO_RUNTIME_DIR is set to
+      # something that stringifies to empty -- nil, "" -- then `.to_s` yields ""
+      # and File.join("", "memory") yields the ABSOLUTE path "/memory", which is
+      # present, so the guard below never fired and the task went on to fail
+      # later with a confusing "dir does not exist: /memory" naming a root
+      # directory the operator never asked for.
+      #
+      # A caller that has no runtime dir configured is precisely the case the
+      # guard exists to explain, so it has to reach the guard as blank rather
+      # than as a made-up absolute path. Read it once, cleanly.
+      runtime_dir = ENV["BENTO_RUNTIME_DIR"].to_s.strip
+      dir ||= File.join(runtime_dir, "memory") unless runtime_dir.empty?
       if dir.blank?
         raise "bento:memory:sync needs a dir argument or BENTO_RUNTIME_DIR (dir=#{dir.inspect})"
       end

@@ -16,6 +16,35 @@ class BentoTool
   MAX_OUTPUT_BYTES = 12_000
   MAX_FILE_READ_BYTES = 40_000
 
+  # Files that define who Bento is, and the prompts that shape how she answers.
+  #
+  # BentoRuntimeDir.root DEFAULTS to config/bento, on purpose, so that
+  # runtime state survives image rebuilds and container recreation (compose
+  # bind-mounts the repo). The cost of that durability is that the tool sandbox
+  # and the sacred tree are the SAME directory by default, so root containment
+  # alone does not protect anything: file_read would happily serve
+  # bento-memory.md -- the block that decides who she is -- to the model
+  # reading it, and files-tool.txt, which describes her own access, to a
+  # prompt that could then be reasoned about.
+  #
+  # Moving the default off-repo would trade this security boundary for a
+  # durability one and needs a volume, which is Pedro's call, not a code fix.
+  # The boundary belongs here instead: refused BY NAME, so it holds whether the
+  # root is the default, an override, or something moved later. Checked after
+  # realpath, so a symlink with an innocent name cannot reach these.
+  #
+  # bento-self.md is deliberately NOT listed. It is runtime state she writes and
+  # Traycer legitimately reads it. notices/ and self-notes/ are per-tenant or
+  # root-owned and are not the identity block.
+  SACRED_FILES = %w[
+    bento-memory.md
+    bento-system.txt
+    coder-system.txt
+    coder-directive.txt
+    files-tool.txt
+    testing-system.txt
+  ].freeze
+
   Result = Data.define(:name, :ok, :output, :error) do
     def self.success(name, output)
       new(name: name, ok: true, output: output, error: nil)
@@ -45,13 +74,87 @@ class BentoTool
     "web_search" => { args: '"query":"<busca>"', description: "pesquisa na internet (até 5 resultados curtos)",
                       handler: ->(args) { run_web_search(args) } },
     "memory_add" => { args: '"kind":"belief"|"self_save","text":"..."', description: "grava uma linha tua (equivalente a @belief/@self_save)",
-                      handler: ->(args) { run_memory_add(args) } }
-  }.freeze
+                      handler: ->(args) { run_memory_add(args) } },
+    "consequence_write" => {
+      args: '"said":"...","predicted":"...","shape":"confirm_truth"|' \
+            '"permission"|"request_reassurance"|"jealousy"|"other"',
+      description: "compromete-te por escrito ANTES de falares: o que vais dizer, o que " \
+                   "prevês que ele sinta, e que forma tem. escreve antes de responder, não depois",
+      handler: ->(args) { run_consequence_write(args) }
+    }
+    }.freeze
 
-  # The contract handed to the model along with the world block so it knows the
-  # full surface and the syntax, instead of guessing at what it may call.
+  # Which tools a read-only session may still use.
+  #
+  # This is an ALLOWLIST, and that is the entire point. The gate used to be a
+  # hardcoded `call[:name] == "memory_add"` in the job, which is a denylist of
+  # one: every tool added afterwards is ALLOWED by default. That is not a
+  # policy, it is a single name that happens to be spelled correctly today,
+  # and it fails open the first time somebody adds a tool that writes.
+  #
+  # An allowlist fails the OTHER way on purpose -- a new tool is refused until
+  # someone says it is safe -- which is the same direction BentoProfile
+  # #read_only? already fails: a profile with no manifest is read-only rather
+  # than writable. Both axes of refusal now agree, which is the property that
+  # matters when a second creature appears and the manifest is missing.
+  #
+  # The classification must be EXHAUSTIVE, and that is enforced rather than
+  # hoped for: spec/services/bento_tool_spec.rb fails if any tool in TOOLS is
+  # unclassified. So adding a tool without deciding what class it is turns the
+  # suite red instead of quietly granting permission.
+  READ_ONLY_TOOLS = %w[
+    world
+    status
+    files_in
+    file_read
+    file_find
+    web_search
+  ].freeze
+
+    # The contract handed to the model along with the world block so it knows the
+    # full surface and the syntax, instead of guessing at what it may call.
+    # `memory_add` stays in everyone's manifest. What changes for a profile that
+    # is not Bento is the SIGNATURE, never the capability.
+    #
+    # `belief` and `self_save` are the private names of Bento's own memory layers
+    # -- @belief and @self_save are how SHE and only she writes, and they are
+    # named in SELF_INSTRUCTION, which is gated to her. Advertising them to every
+    # profile handed a stranger her memory architecture for free: not her
+    # contents, which RLS and BentoProfile have always held, but the shape of how
+    # she is organised, which is enough to recognise.
+    #
+    # A generic profile does not need to know she named her layers. It needs a
+    # pen without her handwriting on it. Same gesture as the living-layer fix:
+    # close the name, not the person.
+    #
+    # The neutral call form is not a degraded one. `run_memory_add` resolves
+    # `kind` as `args["kind"] == "self_save" ? :self_save : :belief`, so an absent
+    # kind already defaults to :belief -- the neutral manifest advertises a call
+    # the handler genuinely accepts, rather than a shape that would silently fail.
+    #
+    # These strings are PRESENTATION ONLY. `spec[:args]` and `spec[:description]`
+    # are read at exactly one place, the manifest renderer below; `execute` calls
+    # `handler.call(args.to_h)` off the parsed model output and never consults
+    # them. So nothing about execution is gated here -- which is the point, and
+    # also why TOOLS itself is left frozen and untouched.
+    NEUTRAL_TOOL_TEXT = {
+    "memory_add" => {
+      args: '"text":"..."',
+      description: "grava uma nota tua"
+    }
+    }.freeze
+
+  # The tools a profile is offered, in its own vocabulary. Bento sees her own
+  # markers; everyone else sees the neutral form of the same capability.
+  def self.tool_text(name, spec)
+    neutral = NEUTRAL_TOOL_TEXT[name]
+    return [ spec[:args], spec[:description] ] if neutral.nil? || BentoProfile.current.bento?
+
+    [ neutral[:args], neutral[:description] ]
+  end
+
   def self.manifest
-    lines = [
+      lines = [
       "===== FERRAMENTAS — o que tens à mão =====\n",
       "Podes pedir execução com linhas na coluna 0 no fim da resposta:",
       "  @tool:nome",
@@ -59,8 +162,9 @@ class BentoTool
       "Disponíveis:"
     ]
     TOOLS.each do |name, spec|
-      call = spec[:args] ? "@tool:#{name} {#{spec[:args]}}" : "@tool:#{name}"
-      lines << "- #{call} — #{spec[:description]}"
+      args, description = tool_text(name, spec)
+      call = args ? "@tool:#{name} {#{args}}" : "@tool:#{name}"
+      lines << "- #{call} — #{description}"
     end
     lines << "\nUsa os resultados para terminar; não repitas uma ferramenta já executada " \
              "na mesma resposta; se uma falhar, conta a verdade."
@@ -106,10 +210,34 @@ class BentoTool
     end.join
   end
 
-  # Executes one call. Runs inside the job's tenant block, so BentoFile
-  # queries stay inside RLS. Never raises: a handler error becomes a named
-  # failure result for the model to see and own.
-  def self.execute(name, args)
+    # Executes one call. Runs inside the job's tenant block, so BentoFile
+    # queries stay inside RLS. Never raises: a handler error becomes a named
+    # failure result for the model to see and own.
+    # True when a tool may be refused by a read-only session.
+    #
+    # Unlisted tools count as writing, so a tool that exists but has not been
+    # classified is DENIED. That is the whole safety property: `music_play` and
+    # every tool not yet written are already covered by not appearing here,
+    # rather than by somebody remembering to add them to a list of exceptions.
+    def self.writing?(name)
+      !READ_ONLY_TOOLS.include?(name.to_s)
+    end
+
+    # Whether the tool exists at all. Deliberately separate from `writing?`.
+    #
+    # `writing?` is fail-closed, so an unlisted name is `true` there. That is
+    # right for the safety property and wrong for what she is told: an invented
+    # tool reported as "this tool writes" sends her chasing a rule she never
+    # broke, inside a context she cannot audit. "No such tool" and "that tool
+    # writes" are two facts, so they are two questions.
+    #
+    # Refusal is unchanged -- an unknown tool is denied in both modes and no
+    # handler runs. Only the diagnosis improves.
+    def self.known?(name)
+      TOOLS.key?(name.to_s)
+    end
+
+    def self.execute(name, args)
     spec = TOOLS[name]
     return Result.failure(name, "ferramenta desconhecida") unless spec
 
@@ -221,6 +349,30 @@ class BentoTool
     BentoSelfNotes.append(kind: kind, text: args["text"].to_s).message
   end
 
+  # Her commitment, written before she speaks.
+  #
+  # Deliberately writes a NEW pending entry every call rather than updating
+  # one: the falsifiability of the ledger comes from each prediction being
+  # committed while it was still a prediction. Collapsing them into a running
+  # note would let her revise the forecast after seeing the outcome, which
+  # destroys the only property that makes the ledger worth reading.
+  def self.run_consequence_write(args)
+    said = args["said"].to_s.strip
+    predicted = args["predicted"].to_s.strip
+
+    if said.blank? || predicted.blank?
+      return "recusado: preciso de 'said' e 'predicted'. escreve o que vais dizer e o que prevês que ele sinta."
+    end
+
+    entry = BentoConsequenceLedger.create!(
+      said: said,
+      predicted: predicted,
+      shape: BentoConsequenceLedger.normalize_shape(args["shape"])
+    )
+
+    "compromisso registado (por verificar). responde agora — e depois pergunta-te se acertaste."
+  end
+
   def self.resolve_safe(relative)
     root = BentoRuntimeDir.root
     raise "raiz inexistente" unless root.directory?
@@ -232,6 +384,7 @@ class BentoTool
     real = File.realpath(expanded)
     raise "caminho fora da raiz" unless real == base || real.start_with?("#{base}/")
     raise "arquivo inexistente" unless File.file?(real)
+    raise "arquivo de identidade recusado" if SACRED_FILES.include?(File.basename(real))
 
     real
   rescue Errno::ENOENT

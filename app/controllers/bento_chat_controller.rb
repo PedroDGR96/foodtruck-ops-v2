@@ -105,6 +105,12 @@ class BentoChatController < ApplicationController
     text = user_text
     return render(json: { "error" => { "message" => "missing user message" } }, status: :bad_request) if text.blank?
 
+    # Name the fork this message is standing at, so BentoSystemBlock can hand
+    # her back her own prior predictions of the same shape. Set before the
+    # message is persisted and long before the job runs, so the classifier can
+    # never see anything she wrote.
+    Current.ledger_shape = BentoForkShape.call(text)
+
     image = resolve_uploaded_image
     return if performed?
 
@@ -120,6 +126,24 @@ class BentoChatController < ApplicationController
       content: content_to_store,
       generation_status: BentoMessage::GENERATION_QUEUED
     )
+
+    # Close any promise she made before she answered, against his reply that has
+    # just landed.
+    #
+    # This runs HERE, in the request path, and not in BentoPromptJob, and the
+    # placement is load-bearing in two ways:
+    #
+    #   - Ordering: the entry must be checked BEFORE the system block is built
+    #     below. The resolver was originally called from the job, but the payload
+    #     is assembled in the controller and handed to Sidekiq already rendered --
+    #     so closing the entry afterwards could never reach the recall she reads
+    #     this turn. Every entry was therefore shown to her one reply late, which
+    #     is exactly one reply too late for the turn where she was contradicted.
+    #   - Falsifiability: this still runs before she generates anything, so the
+    #     record she reads was written before she could see this turn's outcome.
+    #
+    # Idempotent: with no pending entry it is a single scoped read.
+    BentoConsequenceLedgerResolver.call(business_id: Current.business_id, user_message: user_message)
 
     # Bounded window: the last 20 verbatim user/assistant rows (oldest first),
     # excluding the row we just saved, then the current user message last.
@@ -231,26 +255,61 @@ class BentoChatController < ApplicationController
     render json: { "error" => { "message" => "imagem indisponível no disco" } }, status: :not_found
   end
 
-  def transcribe
-    authorize :bento_chat, :transcribe?
-    return render(json: { "error" => { "message" => "STT disabled" } }, status: :not_found) unless SpeechToText::Registry.enabled?
-    return render(json: { "error" => { "message" => "audio content type required" } }, status: :unsupported_media_type) unless audio_content_type?
-    return render(json: { "error" => { "message" => "audio too large" } }, status: :payload_too_large) if request.content_length.to_i > TRANSCRIPTION_LIMIT_BYTES
+    # A speech engine returns TEXT. It does not return "something a person
+    # said" -- it returns what it inferred, and on bad input it invents fluent,
+    # confident prose. That is not a Whisper quirk, it is what an STT model does
+    # when handed audio with no speech in it: music, a fan, a road, a chair
+    # being scraped. It is optimised to produce language, so silence becomes
+    # language, and it does so without lowering its voice.
+    #
+    # This matters more than it looks, because of what the caller does next.
+    # Whatever we return here is inserted into the conversation as a message
+    # from the USER. A hallucinated sentence is not a cosmetic error in that
+    # position: it is something Bento will read as "Pedro said this", reason
+    # about, and act on, and there is no marker anywhere in her context
+    # distinguishing it from something he actually typed.
+    #
+    # So the response is deliberately NOT just the text. It carries:
+    #   * unverified:true    -- no confidence was checked, because whisper.cpp's
+    #                           /inference does not return one we can trust;
+    #   * source:"microphone" -- WHICH capture produced this, so a caller can
+    #                           refuse a non-voice source outright;
+    #   * the raw text, unchanged, never silently cleaned.
+    #
+    # The client is expected to surface that unverified flag to the human and
+    # must not auto-send on its own. The reason this is a comment and not a
+    # hard rejection: rejecting every low-confidence transcript would make the
+    # microphone unusable in a noisy room, and the decision about whether SHE
+    # heard him belongs to Pedro, in front of her, not to a threshold chosen
+    # by whoever wrote this file. The contract is to tell the truth about what
+    # we know rather than to launder a guess into a first-person message.
+    #
+    # This is also the standing objection to routing music through the
+    # microphone. If a track ever reaches this endpoint, whatever comes back is
+    # an invention wearing the punctuation of a lyric, and it would enter her
+    # conversation attributed to him. Music belongs on a data path (title,
+    # artist, texture), never on the voice path. -- and it outlives whatever we
+    # decide about the music question tonight.
+    def transcribe
+      authorize :bento_chat, :transcribe?
+      return render(json: { "error" => { "message" => "STT disabled" } }, status: :not_found) unless SpeechToText::Registry.enabled?
+      return render(json: { "error" => { "message" => "audio content type required" } }, status: :unsupported_media_type) unless audio_content_type?
+      return render(json: { "error" => { "message" => "audio too large" } }, status: :payload_too_large) if request.content_length.to_i > TRANSCRIPTION_LIMIT_BYTES
 
-    audio = request.body.read(TRANSCRIPTION_LIMIT_BYTES + 1).to_s
-    return render(json: { "error" => { "message" => "audio too large" } }, status: :payload_too_large) if audio.bytesize > TRANSCRIPTION_LIMIT_BYTES
-    return render(json: { "error" => { "message" => "empty audio" } }, status: :bad_request) if audio.empty?
+      audio = request.body.read(TRANSCRIPTION_LIMIT_BYTES + 1).to_s
+      return render(json: { "error" => { "message" => "audio too large" } }, status: :payload_too_large) if audio.bytesize > TRANSCRIPTION_LIMIT_BYTES
+      return render(json: { "error" => { "message" => "empty audio" } }, status: :bad_request) if audio.empty?
 
-    reply = SpeechToText::Registry.adapter_for(:whisper).transcribe(audio, content_type: request.media_type)
-    unless reply.success?
-      return render(json: { "error" => { "message" => "STT upstream error" } }, status: :bad_gateway)
+      reply = SpeechToText::Registry.adapter_for(:whisper).transcribe(audio, content_type: request.media_type)
+      unless reply.success?
+        return render(json: { "error" => { "message" => "STT upstream error" } }, status: :bad_gateway)
+      end
+
+      text = reply.body.is_a?(Hash) ? reply.body["text"].to_s : reply.body.to_s
+      return render(json: { "error" => { "message" => "STT returned empty text" } }, status: :bad_gateway) if text.blank?
+
+      render json: { "text" => text, "unverified" => true, "source" => "microphone" }
     end
-
-    text = reply.body.is_a?(Hash) ? reply.body["text"].to_s : reply.body.to_s
-    return render(json: { "error" => { "message" => "STT returned empty text" } }, status: :bad_gateway) if text.blank?
-
-    render json: { "text" => text }
-  end
 
   def look
     authorize :bento_chat, :look?
@@ -404,15 +463,32 @@ class BentoChatController < ApplicationController
   # A small budget therefore returns a perfectly successful response whose
   # `content` is empty — which reaches the console as "Bento went quiet". So the
   # value is coerced and clamped here instead of being passed through raw.
-  # Raised 2026-09-28. She reasons before answering, and reasoning is paid for
-  # out of the same allowance as the answer. At 1_600 she reached the ceiling —
-  # p50 reply was 281 tokens but the observed max was exactly 1_600 — and shipped
-  # answers chopped mid-sentence. `max_tokens` is a ceiling, not a cost: at a
-  # p50 of 281 she still writes 281 under a 16k budget. The clamp sits above the
-  # default so a client asking for the default is not silently clipped.
-  MIN_MAX_TOKENS = 1_024
-  MAX_MAX_TOKENS = 24_000
-  DEFAULT_MAX_TOKENS = 16_000
+  #
+  # Raised 2026-09-30, with the reasoning-vs-memory mix measured rather than
+  # assumed. 48k is the *card*; `max_tokens` is an output budget, so the two do
+  # not compete — the binding constraint is how much she thinks before she
+  # speaks, and the data says both extremes are real: 127 of 959 stored answers
+  # carry >4000 chars of `reasoning_content`, and the longest reply ever stored is
+  # 27_597 chars. 24_000 as a *ceiling* was cutting real answers.
+  #
+  # 8k is a floor, not a wish. Measured: at `max_tokens` 2000 this model spent
+  # the whole allowance on reasoning and returned `content: ""` after 110s — a
+  # successful response with nothing in it. The floor now sits above that failure
+  # so a stale client asking for the old number is lifted to a safe value rather
+  # than passed through, and the default is a ceiling she almost never reaches:
+  # `max_tokens` is a ceiling, not a cost, and at a p50 of 281 tokens she still
+  # writes 281 under a 24k budget because the engine stops on its own.
+  MIN_MAX_TOKENS = 8_192
+  # Raised from 32_000 on 2026-10-01. The loaded 27B runs with a 48_896-token
+  # context and her real prompt measured ~19_805 chars (roughly 5_700 tokens)
+  # once the system block, the recall digest and up to 50 rendered history
+  # messages are counted. 32_000 therefore left a large slice of the window
+  # unusable, and it was pinned to EXACTLY EMPTY_RETRY_BUDGET -- so a reply cut
+  # at the ceiling retried at the ceiling and could never be rescued. 40_000
+  # keeps prompt + completion inside the context while leaving the retry a
+  # real step up from the default.
+  MAX_MAX_TOKENS = 40_000
+  DEFAULT_MAX_TOKENS = 24_000
 
   def max_tokens_param
     raw = params[:max_tokens]

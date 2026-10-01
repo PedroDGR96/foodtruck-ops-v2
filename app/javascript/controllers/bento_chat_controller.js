@@ -1213,14 +1213,30 @@ export default class extends Controller {
 
   // Request body for the completion POST; an attached image travels as an
   // image_id the server resolves into the multimodal payload.
-  completionsBody(text) {
-    const body = {
-      model: "bento-mvp",
-      mode: this.mode,
-      messages: [{ role: "user", content: text }],
-      max_tokens: 1600,
-      temperature: 0.85
-    }
+  //
+    // max_tokens must match BentoChatController::DEFAULT_MAX_TOKENS (24_000).
+    // This engine is a *reasoning* model and spends budget on reasoning_content
+    // before emitting any visible content, so a small ceiling returns a
+    // successful response with empty content — which reaches the console as
+    // "Bento went quiet". Measured: at 1_600 every reply came back
+    // finish_reason: "length" and BentoPromptJob#retry_with_more_budget re-asked
+    // at 24_000, which made one message take ~20 minutes. At 2_000 the model
+    // spent the whole allowance on reasoning and returned content:"" after 110s.
+    //
+    // 48k is the card, not this number — this is an output budget and the two do
+    // not compete. 127 of 959 stored answers carry >4000 chars of reasoning and
+    // the longest reply ever stored is 27_597 chars, so a 24k default with a 32k
+    // ceiling gives her room to think without truncating a real answer. It is a
+    // ceiling, not a cost: measured p50 reply is 281 tokens, so an ordinary
+    // message costs nothing extra.
+    completionsBody(text) {
+      const body = {
+        model: "bento-mvp",
+        mode: this.mode,
+        messages: [{ role: "user", content: text }],
+        max_tokens: 24000,
+        temperature: 0.85
+      }
     const pending = this.pendingImage
     if (pending) {
       body.image_id = pending.id

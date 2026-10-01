@@ -26,6 +26,45 @@ RSpec.describe BentoMemoryExporter do
     end
   end
 
+  # The exporter is the one surface where a drifted line must be KEPT rather
+  # than refused: it is the verbatim record, its per-message signature has to
+  # keep matching across resumes, and dropping a message here would be silent
+  # data loss of her original words. So the line is written as it happened and
+  # labelled. BentoSelfNotes uses the opposite policy for beliefs — a curated
+  # claim about herself, which she must not be allowed to write in Chinese.
+  it "keeps a drifted message, labels it, and still dedupes it on re-export" do
+    Dir.mktmpdir do |dir|
+      Tenancy.with_business(business) do
+        create(:bento_message, business: business, role: "assistant",
+                              content: "收到，感谢更正。事实已修正", created_at: Time.zone.local(2026, 1, 2, 10, 12))
+      end
+
+      described_class.call(business, dir)
+      content = File.read(File.join(dir, "2026-01-02.md"))
+
+      expect(content).to include("收到，感谢更正。事实已修正")
+      expect(content).to include(described_class::CJK_RUN_NOTICE)
+
+      # The label must not cost us the message, or the dedup signature with it.
+      expect(described_class.call(business, dir)[:exported]).to eq(0)
+      expect(File.read(File.join(dir, "2026-01-02.md")).scan(/bento-export:/).size).to eq(1)
+    end
+  end
+
+  it "leaves an ordinary message unlabelled" do
+    Dir.mktmpdir do |dir|
+      Tenancy.with_business(business) do
+        # A single ideograph is not drift — she names full-width glyphs as art.
+        create(:bento_message, business: business, role: "assistant",
+                              content: "ela mostrou 田 口 目 〆 como arte", created_at: Time.zone.local(2026, 1, 2, 10, 12))
+      end
+
+      described_class.call(business, dir)
+
+      expect(File.read(File.join(dir, "2026-01-02.md"))).not_to include(described_class::CJK_RUN_NOTICE)
+    end
+  end
+
   it "uses created time before UUID ordering so a later-created lower UUID is not skipped" do
     Dir.mktmpdir do |dir|
       high_id = "ffffffff-ffff-ffff-ffff-ffffffffffff"

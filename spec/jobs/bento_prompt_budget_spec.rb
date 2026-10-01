@@ -35,12 +35,102 @@ RSpec.describe BentoPromptJob, type: :job do
   end
 
   it "no longer defaults to 1_600, and the clamp no longer clips the default" do
-    expect(BentoChatController::DEFAULT_MAX_TOKENS).to eq(16_000)
+    expect(BentoChatController::DEFAULT_MAX_TOKENS).to eq(24_000)
     expect(BentoChatController::MAX_MAX_TOKENS).to be >= BentoChatController::DEFAULT_MAX_TOKENS
   end
 
-  it "keeps the retry budget above the default so a retry is never a no-op" do
-    expect(BentoPromptJob::EMPTY_RETRY_BUDGET).to be > BentoChatController::DEFAULT_MAX_TOKENS
+    it "keeps the retry budget strictly above the default so a retry is never a no-op" do
+      # CHANGED 2026-09-30: the default rose to 24_000 and the retry budget was
+      # 24_000, which made the retry a literal no-op — the exact "re-ask with a much
+      # larger budget" contract this asserts has to protect.
+      expect(BentoPromptJob::EMPTY_RETRY_BUDGET).to be > BentoChatController::DEFAULT_MAX_TOKENS
+      expect(BentoPromptJob::EMPTY_RETRY_BUDGET).to be <= BentoChatController::MAX_MAX_TOKENS
+    end
+
+    it "gives a truncated-at-the-ceiling reply a retry budget above the ceiling it failed at" do
+      # REGRESSION 2026-10-01: EMPTY_RETRY_BUDGET was pinned to exactly
+      # MAX_MAX_TOKENS (32_000). The retry takes `max(payload, EMPTY_RETRY_BUDGET)`,
+      # so a reply cut at the ceiling was re-asked at the identical budget and cut
+      # again — the safety net could never rescue the one case it exists for. The
+      # default is what actually reaches the engine, so the retry must clear BOTH
+      # the default and the ceiling a caller may already have asked for.
+      payload = { "max_tokens" => BentoChatController::MAX_MAX_TOKENS }
+      job = job_for(payload)
+      allow(job).to receive(:persist_assistant) { |_, _| double(content: "cortada") }
+
+      captured = nil
+      allow(job).to receive(:retry_with_more_budget) do |p|
+        captured = p
+        reply(content: "a resposta inteira")
+      end
+
+      tenancy do
+        job.send(:process_reply, user_message,
+                 reply(content: "cortada a meio", finish_reason: "length"), payload: payload)
+      end
+
+      expect(captured).to be_present
+      expect(captured["max_tokens"]).to be > BentoChatController::MAX_MAX_TOKENS
+    end
+
+
+  describe "escalate_budget" do
+    let(:job) { job_for }
+
+    # REGRESSION 2026-10-01: the budget was read as `payload[:max_tokens]` while
+    # the payload carries the STRING key, so `asked_for` was always 0 and the
+    # escalation collapsed to EMPTY_RETRY_BUDGET. This is the pin for that read.
+    it "reads the string key that JSON round-tripping actually produces" do
+      escalated = job.send(:escalate_budget, { "max_tokens" => 40_000 })
+
+      expect(escalated["max_tokens"]).to be > BentoChatController::MAX_MAX_TOKENS
+    end
+
+    # ...and it must not answer a string key with a symbol one, or the payload
+    # serialises `max_tokens` twice.
+    it "never mixes a symbol key into a string-keyed payload" do
+      escalated = job.send(:escalate_budget, { "max_tokens" => 40_000 })
+
+      expect(escalated.key?(:max_tokens)).to be(false)
+      expect(escalated.keys.count { |k| k.to_s == "max_tokens" }).to eq(1)
+    end
+
+    it "follows a symbol-keyed payload too" do
+      escalated = job.send(:escalate_budget, { max_tokens: 40_000 })
+
+      expect(escalated[:max_tokens]).to be > BentoChatController::MAX_MAX_TOKENS
+      expect(escalated.key?("max_tokens")).to be(false)
+    end
+
+    it "never mutates the payload it was given" do
+      original = { "max_tokens" => 40_000, "messages" => [] }
+      job.send(:escalate_budget, original)
+
+      expect(original["max_tokens"]).to eq(40_000)
+    end
+
+    # REGRESSION 2026-10-01: "ceiling + headroom" is 44_000, and the 27B has a
+    # 48_896-token context with a ~5_700-token prompt -- 44_000 would overflow the
+    # window and turn a truncated reply into a hard error. The retry must stay
+    # strictly above the ceiling it failed at AND inside the window.
+    it "stays inside the context window while still beating the ceiling" do
+      escalated = job.send(:escalate_budget, { "max_tokens" => BentoChatController::MAX_MAX_TOKENS })
+
+      expect(escalated["max_tokens"]).to be > BentoChatController::MAX_MAX_TOKENS
+      expect(escalated["max_tokens"]).to be <= described_class::MAX_RETRY_MAX_TOKENS
+      # 48_896 context - ~5_700 prompt measured on the real system.
+      expect(escalated["max_tokens"]).to be <= 48_896 - 5_700
+    end
+
+    it "returns nil for a blank payload rather than guessing a budget" do
+      expect(job.send(:escalate_budget, nil)).to be_nil
+    end
+
+    it "always clears the default budget" do
+      escalated = job.send(:escalate_budget, { "max_tokens" => 1_000 })
+
+      expect(escalated["max_tokens"]).to be > BentoChatController::DEFAULT_MAX_TOKENS
+    end
   end
 
   describe "truncation detection" do

@@ -21,6 +21,11 @@ module LmStudio
       "qwen3.8-9b-heretic-uncensored-nvfp4",
       "qwen3.8-9b-distill-uncensored-heretic"
     ].freeze
+    # NOTE: order already puts the reachable spare first — 192.168.0.245 measured
+    # 2.5ms on /v1/models while 192.168.0.85 returns HTTP 000. An earlier note here
+    # claimed .85 was tried first and cost a 900s timeout; that was wrong, and the
+    # order was never the bug. The dead .85 is genuinely unreachable, which is its
+    # own problem, and it is still last so it only costs time once .245 is spent.
     DEFAULT_FALLBACK_MODELS = [
       "qwen3.8-9b-distill-uncensored-heretic@http://192.168.0.245:1234",
       "qwen3.8-9b-heretic-uncensored-nvfp4@http://192.168.0.85:1234"

@@ -6,6 +6,17 @@ class BentoSelfNotes
   SELF_SAVE_PREFIX = "@self_save"
   MARKER_PATTERN = /\A(?:@belief|@self_save):/i
 
+  # Two or more *consecutive* Han ideographs. A single isolated ideograph is
+  # not drift — Bento legitimately writes 田 口 目 as ASCII-art examples, and one
+  # of those lives in bento_messages as a perfectly good reply. Chinese prose
+  # (收到, 事实, 发现会) is always a run, so this catches the thing that matters
+  # without rejecting the thing that does not.
+  #
+  # Notes are version-controlled and ship in every backup, so a contaminated
+  # belief line would persist forever. Rejecting the write is the only place to
+  # stop it: the reply itself still reaches the user untouched.
+  FOREIGN_SCRIPT_PATTERN = /\p{Han}{2,}/
+
   # What a single write truly did. A rejected note carries its reason; a
   # persisted note carries any rotation it forced (truth about the file being
   # reshuffled under the cap, never hidden inside a bare true).
@@ -102,9 +113,14 @@ class BentoSelfNotes
     # Read the whole self-notes/ directory instead? NO. That is how one tenant's
     # conversation ends up inside another tenant's head. Global is safe to share
     # because it is global; tenant files are not, and the filter is the point.
+    # Bento's global beliefs are HERS. A second profile must not receive them
+    # by default, so the global layer is gated on the profile being Bento's --
+    # not on the profile declaring itself read-only, which is the second defence,
+    # not the first. read_only? now only decides whether the WRITING instruction
+    # is offered, which is a different question.
     def read_all
       layers = []
-      global = read_file(global_path)
+      global = BentoProfile.current.bento? ? read_file(global_path) : nil
       layers << global if global.present?
       tenant = read_file(tenant_path)
       layers << tenant if tenant.present? && tenant != global
@@ -204,6 +220,9 @@ class BentoSelfNotes
       end
       if text.match?(/\A(?:#|=|---)/)
         return result.dup.tap { |r| r.reason = :structural }
+      end
+      if text.match?(FOREIGN_SCRIPT_PATTERN)
+        return result.dup.tap { |r| r.reason = :foreign_script }
       end
 
       current = read

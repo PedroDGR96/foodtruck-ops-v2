@@ -32,6 +32,25 @@ RSpec.describe "Bento memory rake tasks" do
     Rake::Task["bento:purge_orphans"].invoke
   end
 
+  # ORDER-DEPENDENT BUG 2026-09-30, found by running --order random on three
+  # seeds. It passed in defined order and failed on every seed, which is the
+  # shape of a shared global, not of a flaky test.
+  #
+  # `Rake::Task` is process-global and `invoke` is ONCE-only: a second invoke
+  # without `reenable` is a silent no-op. Every example here that touches
+  # `bento:memory:sync` must reenable it first. Two did not, so whichever
+  # example ran second got a task that had already been invoked and the task
+  # body never ran at all -- the message expectation then saw whatever the
+  # *previous* example had left behind.
+  #
+  # The symptom pointed the wrong way on purpose. RSpec reported the failure
+  # against THIS example, at line 68, and the trace pointed into the guard
+  # example's own `raise` -- so it read as "the rake task is broken". The task
+  # is fine. Two examples in this file were lying about the state they shared.
+  # `reenable` in a `before` is the honest fix; a `reenable` inside the two
+  # happy-path examples would leave the next reader guessing which ones need it.
+  before { Rake::Task["bento:memory:sync"].reenable }
+
   it "runs the bidirectional bridge (export then import) with an explicit dir" do
     business = create(:business)
     dir = Rails.root.join("tmp/mem_sync_dir").tap { |d| FileUtils.mkdir_p(d) }.to_s

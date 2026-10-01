@@ -4,6 +4,9 @@ require "pathname"
 class BentoMemoryExporter
   Cursor = Data.define(:created_at, :sequence)
 
+  CJK_RUN_PATTERN = /\p{Han}{2,}/
+  CJK_RUN_NOTICE = "[nota: segmento CJK nesta mensagem — drift de idioma, nao traduzido]"
+
   def self.call(business, dir)
     new(business, dir).call
   end
@@ -101,10 +104,20 @@ class BentoMemoryExporter
     newline ? newline + 1 : 0
   end
 
+  # A belief is a curated claim about herself, so BentoSelfNotes refuses a CJK
+  # run outright. This file is the opposite case and needs the opposite
+  # treatment: it is an append-only verbatim record whose per-message signature
+  # has to keep matching across resumes. Dropping a message here would be
+  # silent data loss in the one place we still have her original words, so the
+  # line is written exactly as it happened and *labelled* instead — the same
+  # contract as the compactor's truncation notice. Someone reading the export
+  # later can then tell a drifted reply from an ordinary one instead of
+  # trusting that silence means it never happened.
   def export_line(message)
     label = message.role == "user" ? "EU (web)" : "Bento"
     content = message.content.to_s.gsub(/\s+/, " ").strip
-    "- #{message.created_at.strftime('%H:%M')} [sync] #{label}: #{content} #{export_signature(message)}\n"
+    notice = content.match?(CJK_RUN_PATTERN) ? " #{CJK_RUN_NOTICE}" : ""
+    "- #{message.created_at.strftime('%H:%M')} [sync] #{label}: #{content}#{notice} #{export_signature(message)}\n"
   end
 
   def export_signature(message)

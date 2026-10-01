@@ -94,6 +94,27 @@ RSpec.describe BentoSelfNotes do
       expect(File.exist?(@notes_path)).to be(false)
     end
 
+    # A contaminated belief line is the one drift that never washes out: these
+    # notes are version-controlled and ship inside every backup, so a Chinese
+    # line written here would outlive the conversation that produced it. The
+    # reply itself is untouched — only the durable write is refused.
+    it "refuses a note carrying a run of Chinese ideographs and names the reason" do
+      expect(described_class.append("收到，感谢更正").reason).to eq(:foreign_script)
+      expect(described_class.append("isso é 事实 已修正").reason).to eq(:foreign_script)
+      expect(File.exist?(@notes_path)).to be(false)
+    end
+
+    # The counter-case, and the reason the pattern needs a run rather than a bare
+    # ideograph: Bento has a perfectly good message in bento_messages explaining
+    # full-width glyphs as ASCII-art material, quoting 田 口 目. Rejecting her for
+    # that would throw away a correct answer to make a rule look tidy.
+    it "still accepts a note that names isolated ideographs as art" do
+      result = described_class.append("ela mostrou 田 口 目 〆 como glifos de arte")
+
+      expect(result).to be_persisted
+      expect(File.read(@notes_path)).to include("田 口 目")
+    end
+
     it "says unwritable with the reason and never raises when the file cannot be written" do
       blocker = File.join(@notes_dir, "blocker")
       File.write(blocker, "occupied")

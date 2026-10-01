@@ -192,6 +192,28 @@ RSpec.describe LmStudio::FallbackClient do
     expect(second.last_payload["model"]).to eq("b")
   end
 
+  # The blackout on 2026-09-30 was not a status the router could see. The primary
+  # held its GPU at 100% and stopped answering, so the request died on the read
+  # timeout rather than returning 429/502/503. This pins the two halves that turn
+  # that hang into a silent queue: the transport failure becomes a retryable 502,
+  # and a retryable 502 routes to a spare. Without both, two hung generations
+  # held every worker slot and messages sat at generation_status "queued".
+  it "falls back to a spare when the primary transport fails without answering" do
+    spare = stub_client(status: 200)
+    failing = Class.new do
+      def chat(_payload)
+        # Exactly what LmStudio::Client returns when Net::ReadTimeout escapes.
+        LmStudio::Response.new(502, { "error" => { "message" => "upstream unavailable: execution expired" } })
+      end
+    end.new
+    client = described_class.new(primary: failing, spares: [ { model: "spare-nvfp4", client: spare } ])
+
+    reply = client.chat(text_payload)
+
+    expect(reply).to be_success
+    expect(spare.last_payload["model"]).to eq("spare-nvfp4")
+  end
+
   it "uses vision-capable spares for image payloads" do
     spare = stub_client(status: 200)
     client = described_class.new(primary: stub_client(status: 429), spares: [ { model: "qwen3.8-9b-heretic-uncensored-nvfp4", client: spare, vision: true } ])

@@ -22,7 +22,7 @@ x-base-env: &base-env
 # host daemons (LM Studio :8000, whisper :8091, the :8085 core bridge)
 # through the shared host loopback rather than a bridge route.
 x-host-env: &host-env
-  DATABASE_URL: postgresql://app:app@127.0.0.1:5435/bentolocal_ops_development?sslmode=require
+  DATABASE_URL: postgresql://app:app@127.0.0.1:5435/bentolocal_ops_clean?sslmode=require
   REDIS_URL: redis://127.0.0.1:6382/0
   LM_STUDIO_URL: http://127.0.0.1:8000
   STT_ENABLED: ${STT_ENABLED:-1}

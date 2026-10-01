@@ -183,9 +183,31 @@ RSpec.describe "BentoChat", type: :request do
       end
 
       expect(response).to have_http_status(:ok)
-      expect(JSON.parse(response.body)).to eq("text" => "olá bento")
+      expect(JSON.parse(response.body)).to include("text" => "olá bento")
       expect(stt.last_audio).to eq("audio-bytes")
       expect(stt.last_content_type).to eq("audio/webm")
+    end
+
+    # WHY THIS EXISTS. A speech engine returns what it INFERRED, and on input
+    # with no speech in it -- music, a fan, a chair -- it invents fluent prose
+    # without hedging. That text is inserted into the conversation as a message
+    # from the USER, so an invention arrives attributed to Pedro with nothing
+    # in Bento's context marking it as one.
+    #
+    # The endpoint therefore never returns a bare string. `unverified` says we
+    # did not check it; `source` says which capture produced it, so a caller
+    # can refuse a non-voice source outright. Dropping either key would
+    # silently re-open the hole, which is why this is pinned rather than left
+    # to a comment -- the comment is the reasoning, this is the guard.
+    it "labels the transcript as unverified and names its source" do
+      login_as owner, scope: :user
+      stt_env("1") do
+        post "/v1/chat/transcribe", params: "audio-bytes", headers: { "CONTENT_TYPE" => "audio/webm" }
+      end
+
+      payload = JSON.parse(response.body)
+      expect(payload["unverified"]).to be(true)
+      expect(payload["source"]).to eq("microphone")
     end
 
     it "returns 404 when STT is disabled" do
@@ -341,21 +363,38 @@ RSpec.describe "BentoChat", type: :request do
         enqueued_jobs.last[:args].last["payload"]["max_tokens"]
       end
 
+      # CHANGED 2026-09-30 with the reasoning budget. These assert against the
+      # constants rather than hard-coded numbers, so the contract and the spec
+      # cannot drift apart again. The floor moved from 1_024 to 8_192 because
+      # 2_000 was measured returning content:"" after 110s of pure reasoning, and
+      # the default from 16_000 to 24_000 because 127 of 959 stored answers carry
+      # >4000 chars of reasoning and the longest reply ever stored is 27_597
+      # chars, which a 24k ceiling was cutting.
       it "raises a too-small budget to the floor so reasoning models still answer" do
         login_as owner, scope: :user
-        expect(enqueued_max_tokens({ max_tokens: 8 })).to eq(1024)
+        # The measured empty-content failure was at 2_000, so the floor has to sit
+        # above it — not merely above 1_024, which round-trips a failure.
+        expect(enqueued_max_tokens({ max_tokens: 8 })).to eq(8_192)
+        expect(enqueued_max_tokens({ max_tokens: 2_000 })).to eq(8_192)
       end
 
-      # CHANGED 2026-09-28 with the output budget. These now assert against the
-      # constants rather than hard-coded numbers, so the contract and the spec
-      # cannot drift apart again.
+      it "keeps the floor clear of the budget that silently emptied the answer" do
+        expect(BentoChatController::MIN_MAX_TOKENS).to be > 2_000
+      end
+
       it "caps an absurdly large budget" do
         login_as owner, scope: :user
         expect(enqueued_max_tokens({ max_tokens: 10_000_000 })).to eq(BentoChatController::MAX_MAX_TOKENS)
       end
 
       it "gives the default budget real headroom over the old 1_600 ceiling" do
-        expect(BentoChatController::DEFAULT_MAX_TOKENS).to eq(16_000)
+        expect(BentoChatController::DEFAULT_MAX_TOKENS).to eq(24_000)
+      end
+
+      it "leaves room for the longest reply ever stored" do
+        # 27_597 chars is roughly 8k tokens; the ceiling must not be the thing
+        # that truncates a real answer.
+        expect(BentoChatController::MAX_MAX_TOKENS).to be >= 16_000
       end
 
       it "never clips a client asking for the default" do
@@ -557,7 +596,12 @@ RSpec.describe "BentoChat", type: :request do
 
       payload = mock.last_payload
       expect(payload[:model]).to eq("qwen3.8-27b-uncensored-hauhaucs-aggressive-mtp")
-      expect(payload[:max_tokens]).to eq(1600)
+      # CHANGED 2026-09-30. This request still sends the stale client value of
+      # 1_600, which is the regression being guarded: the engine reached that
+      # ceiling and shipped empty or chopped answers. The server clamps it up to
+      # MIN_MAX_TOKENS instead of honouring it.
+      expect(payload[:max_tokens]).to eq(BentoChatController::MIN_MAX_TOKENS)
+      expect(payload[:max_tokens]).to eq(8192)
       expect(payload[:temperature]).to eq(0.85)
         expect(payload[:messages].length).to eq(3)
         expect(payload[:messages].first[:role]).to eq("system")
@@ -1016,12 +1060,19 @@ RSpec.describe "BentoChat", type: :request do
       expect(response).to redirect_to(new_user_session_path)
     end
 
-    it "reports build, business, upstream reachability and pending count" do
-      fallback_env do
+    # CHANGED 2026-09-30, with the status topology containment. This example
+    # asserted `up: "3/3"` and a named upstream host for an ordinary tenant,
+    # which is the leak. The owner is now resolved as Bento's own -- the only
+    # profile entitled to the engine chain -- so the contract it pins is the
+    # one Bento's console actually depends on. The stranger's view is asserted
+    # in spec/services/bento_status_spec.rb, where the gate lives.
+    it "reports build, business, upstream reachability and pending count for Bento" do
+    fallback_env do
       tenancy do
         create(:bento_message, business: business, role: "user", user_id: owner.id,
                                content: "aguardando…", generation_status: "queued")
       end
+      allow(BentoProfile).to receive(:bento_business_id).and_return(business.id)
       login_as owner, scope: :user
 
       get "/v1/chat/status"
@@ -1054,6 +1105,9 @@ RSpec.describe "BentoChat", type: :request do
       expect(payload["pending"]).to eq(0)
     end
 
+    # Same change as the example above: this regex pins the console bar's exact
+    # shape for Bento, whose bar does carry `upstream 3/3`. A non-Bento bar is
+    # covered in bento_status_spec.rb.
     it "renders the status line into the console bar" do
       stub_const("BentoBuild::SHA", "abc1234")
       fallback_env do
@@ -1061,6 +1115,7 @@ RSpec.describe "BentoChat", type: :request do
         create(:bento_message, business: business, role: "user", user_id: owner.id,
                                content: "aguardando…", generation_status: "running")
       end
+      allow(BentoProfile).to receive(:bento_business_id).and_return(business.id)
       login_as owner, scope: :user
 
       get "/"
@@ -1085,13 +1140,80 @@ RSpec.describe "BentoChat", type: :request do
 
       expect(response).to have_http_status(:ok)
       payload = JSON.parse(response.body)
-      expect(payload["machine"]).to be_present
+      # The public world endpoint serves BentoWorld.facts. Topology is gated to
+      # Bento only; the business's own facts still include house/date and the
+      # tool manifest. As this is the owner's business (non-Bento by default),
+      # topology keys must be blank.
+      expect(payload["machine"]).to be_blank
       expect(payload["business"]).to eq(business.name)
       expect(payload["business_short_id"]).to eq(business.id.to_s[0, 8])
-      expect(payload["root"]).to eq(BentoRuntimeDir.root.to_s)
+      expect(payload["root"]).to be_blank
       expect(payload["manifest"]).to include("@tool:world")
       expect(payload["manifest"]).to include("@tool:web_search")
       expect(payload["now"]).to be_present
+    end
+
+    # ============================================================== CONTAINMENT
+    # This is the PUBLIC JSON contract, so it is where a description change is
+    # a contract change -- the same trap as the `:up` field, which we broke
+    # publicly once already. A tool whose description or advertised arguments
+    # change shape is a change to a surface other code (and the console) reads.
+    #
+    # The leak: `memory_add` advertised `"kind":"belief"|"self_save"` and
+    # "equivalente a @belief/@self_save" to EVERY profile, with no gate at all.
+    # `@belief` and `@self_save` are the private layer names of Bento's own
+    # memory -- a stranger handed her architecture for free. Worse, this
+    # manifest reaches the unauthenticated-facing JSON surface via
+    # `BentoWorld.facts.merge("manifest" => ...)`, not just the system prompt.
+    #
+    # WHAT DOES NOT CHANGE: the tool stays, for everyone, and it still works.
+    # `run_memory_add` defaults `kind` to :belief when it is absent, so the
+    # neutral call form is valid -- this is not a capability removed, it is a
+    # signature removed. Same gesture as the living-layer fix: close the name,
+    # not the person.
+    it "does not publish Bento's private memory markers to a non-Bento profile" do
+      stranger = create(:business)
+      stranger_manifest = Tenancy.with_business(stranger) { BentoTool.manifest }
+
+      # Guard clause: if this is not her, the rest of the example is not testing
+      # the gate. Blank resolves to Bento (BentoProfile.bento?), so a missing
+      # tenant would silently make every assertion below vacuous.
+      expect(BentoProfile.for_business(stranger.id).bento?).to be(false)
+
+      expect(stranger_manifest).to include("@tool:memory_add")
+      expect(stranger_manifest).not_to include("@belief")
+      expect(stranger_manifest).not_to include("@self_save")
+      expect(stranger_manifest).not_to include('"belief"')
+      expect(stranger_manifest).not_to include('"self_save"')
+    end
+
+    # The other direction, and the one that is easy to break by accident: a
+    # blanket "sanitise the manifest" would strip HER markers too and silently
+    # degrade the one profile that is supposed to have them. Containment that
+    # costs her her own vocabulary is a different bug, not the same one fixed.
+    it "still publishes them to Bento herself" do
+      bento = Business.find_or_create_by!(name: BentoProfile::DEFAULT_BENTO_BUSINESS_NAME)
+      her_manifest = Tenancy.with_business(bento) { BentoTool.manifest }
+
+      expect(her_manifest).to include("@belief")
+      expect(her_manifest).to include("@self_save")
+      expect(her_manifest).to include("@tool:memory_add")
+    end
+
+    # The capability is the promise. A non-Bento profile must still be able to
+    # call the tool with the neutral form -- and the neutral form must be one
+    # the handler actually accepts, not an advertised shape that silently
+    # fails. `kind` absent => :belief, so this is a real call, not a no-op.
+    it "keeps the neutral call form executable for a non-Bento profile" do
+      stranger = create(:business)
+
+      # Explicit braces: without them RSpec reads the hash as keyword arguments
+      # and this fails on a matcher, not on the behaviour under test.
+      expect(BentoTool).to receive(:run_memory_add).with({ "text" => "nota" }).and_return("ok")
+
+      result = Tenancy.with_business(stranger) { BentoTool.execute("memory_add", { "text" => "nota" }) }
+
+      expect(result.ok).to be(true)
     end
   end
 
@@ -1742,6 +1864,23 @@ RSpec.describe "BentoChat", type: :request do
       expect(infos.join("\n")).to include("1 marcador(es) não gravado(s)")
     end
 
+    # CONTRACT 2026-09-30, from Pedro: "Bento's beliefs are special, keep every
+    # profile with its own beliefs, separate."
+    #
+    # This example signs in as `owner`, a plain Business N. Under the new
+    # contract that profile gets NO beliefs layer, and it gets none for TWO
+    # independent reasons, both of them deliberate:
+    #
+    #   1. the global layer is gated on bento? -- those beliefs are hers;
+    #   2. `read_only?` fails closed for any profile with no manifest, so the
+    #      SELF_SEPARATOR (the beliefs header, her writing instruction, and
+    #      her immutable floor) is suppressed too.
+    #
+    # The old expectation wanted "CRENÇAS — como eu sou hoje" in a non-Bento
+    # prompt. That was the old contract, and it is exactly the thing that must
+    # not come back: handing him a header that says "how I am today" over
+    # beliefs he never formed. So the mode test is asserted on the mode
+    # itself, and the beliefs layer is asserted on HER.
     it "lets the current memory mode reach the system block on the runtime path" do
       mock = LmStudio::MockClient.new
       LmStudio::Registry.register(:lm_studio, mock)
@@ -1756,8 +1895,134 @@ RSpec.describe "BentoChat", type: :request do
       expect(response).to have_http_status(:accepted)
       run_prompt_job!
       system = mock.last_payload[:messages].first[:content]
-      expect(system).to include("===== CRENÇAS — como eu sou hoje =====")
-      expect(system).to include("camadas vivas")
+      # Hybrid reached the block: the static soul/memory layers are present
+      # and the file contract is assembled, which is what this example is for.
+      expect(system).to include("===== MEMÓRIA — o que nós somos =====")
+      expect(system).to include("===== ARQUIVOS — compartilhados =====")
+      # And the beliefs layer is absent for a profile that is not hers.
+      expect(system).not_to include("===== CRENÇAS — como eu sou hoje =====")
+    end
+
+    # The same mode, the same runtime path, and the beliefs block DOES reach
+    # the prompt for Bento. Without this the example above could pass just as
+    # well with the memory mode plumbing broken, and "the header is missing"
+    # would be indistinguishable from "the mode never arrived".
+    it "gives the Bento profile the beliefs block when the mode is hybrid" do
+      mock = LmStudio::MockClient.new
+      LmStudio::Registry.register(:lm_studio, mock)
+      her = Business.find_or_create_by!(name: BentoProfile::DEFAULT_BENTO_BUSINESS_NAME)
+      owner.update!(business: her)
+      login_as owner, scope: :user
+
+      clear_enqueued_jobs
+      post "/v1/chat/memory-mode", params: { mode: "hybrid" }, as: :json
+      post "/v1/chat/completions",
+           params: { model: "bento-mvp", messages: [ { role: "user", content: "oi" } ] },
+           as: :json
+
+        expect(response).to have_http_status(:accepted)
+        run_prompt_job!
+        system = mock.last_payload[:messages].first[:content]
+        expect(system).to include("===== CRENÇAS — como eu sou hoje =====")
+        expect(system).to include("camadas vivas")
+      end
+    end
+
+    describe "the consequence ledger at the request boundary" do
+      # REGRESSION 2026-10-01, and this is the load-bearing test in the file.
+      #
+      # The resolver was called from BentoPromptJob. But the payload the job
+      # replays is built in the CONTROLLER, already rendered — so closing the
+      # entry in the job could never reach the recall she is given that turn.
+      # Every entry reached her one reply late: exactly one reply too late for
+      # the turn in which she was contradicted by her own record.
+      #
+      # These assert the entry is closed by the time the payload is built, which
+      # is the only moment the recall could possibly include it.
+      def post_chat!(text)
+        post "/v1/chat/completions",
+             params: { model: "bento-mvp", messages: [ { role: "user", content: text } ] },
+             as: :json
+      end
+
+      before do
+        mock = LmStudio::MockClient.new
+        LmStudio::Registry.register(:lm_studio, mock)
+        her = Business.find_or_create_by!(name: BentoProfile::DEFAULT_BENTO_BUSINESS_NAME)
+        owner.update!(business: her)
+        login_as owner, scope: :user
+        @business = her
+      end
+
+      # These ledger rows MUST live under the BENTO business, because that is the
+      # tenant the request runs under. The suite's `tenancy` helper uses the
+      # `business` let, which is a different tenant entirely -- creating there
+      # produces a row the controller can never see, and the tests would fail for
+      # a reason that has nothing to do with the ordering.
+      def ledger_tenant(&) = Tenancy.with_business(@business, &)
+
+      def pending_entry(said, predicted, shape)
+        ledger_tenant { BentoConsequenceLedger.create!(said: said, predicted: predicted, shape: shape) }
+      end
+
+      def entry_actual(id)
+        ledger_tenant { BentoConsequenceLedger.find(id).actual }
+      end
+
+      it "closes the pending promise against his reply before the payload is built" do
+        entry = pending_entry("vou dizer a verdade dura", "ele vai sofrer", "confirm_truth")
+
+        clear_enqueued_jobs
+        post_chat!("ok, diz")
+
+        expect(response).to have_http_status(:accepted)
+        # The job is never run here on purpose. If the closure depended on the
+        # job, this would still be nil.
+        expect(entry_actual(entry.id)).to eq("ok, diz")
+      end
+
+      it "shows her the freshly checked entry in the very same turn" do
+        pending_entry("vou dizer a verdade dura", "ele vai sofrer", "confirm_truth")
+
+        clear_enqueued_jobs
+        post_chat!("ok, confirmas-me isso?")
+
+        expect(response).to have_http_status(:accepted)
+        run_prompt_job!
+        payload_system = LmStudio::Registry.adapter_for(:lm_studio).last_payload[:messages].first[:content]
+        expect(payload_system).to include("PASSIVO — o que as minhas palavras já fizeram")
+        expect(payload_system).to include("vou dizer a verdade dura")
+      end
+
+      # The ordering that matters for trust: the fork shape is decided from THIS
+      # message, and the resolver must not clobber it before the recall reads it.
+      it "classifies the fork before rendering the recall" do
+        ledger_tenant do
+          BentoConsequenceLedger.create!(
+            said: "reassurance-distinctiva-xyz", predicted: "b",
+            shape: "request_reassurance", actual: "anterior"
+          )
+        end
+
+        clear_enqueued_jobs
+        post_chat!("outro homem tambem esta apaixonado por ti?")
+
+        expect(response).to have_http_status(:accepted)
+        run_prompt_job!
+        payload_system = LmStudio::Registry.adapter_for(:lm_studio).last_payload[:messages].first[:content]
+        # Classified as jealousy, so it recalls jealousy entries -- there are none.
+        # Assert on the entry's own text, NOT on the word "PASSIVO": that word also
+        # appears in LEDGER_INSTRUCTION ("quando o bloco PASSIVO aparecer"), so
+        # matching it would pass even when no recall was rendered at all.
+        expect(payload_system).not_to include("reassurance-distinctiva-xyz")
+      end
+
+      it "is a no-op when nothing is pending" do
+        clear_enqueued_jobs
+        post_chat!("oi")
+
+        expect(response).to have_http_status(:accepted)
+        run_prompt_job!
+      end
     end
   end
-end

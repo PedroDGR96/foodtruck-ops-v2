@@ -132,4 +132,52 @@ RSpec.describe BentoMemoryCompactor do
 
     Tenancy.with_business(other) { expect(BentoMessage.where(content: "theirs")).to exist }
   end
+
+  # The archive keeps a rendered copy of the source in `body`, which reads as
+  # "the evidence survives". It does not: render_body caps at INPUT_CAP. September
+  # 2026 alone is ~1.21M chars of message text against a 20_000 cap, so a real
+  # month lands near 1.6% of its text. The row therefore carries an explicit
+  # marker, because the source rows are deleted in the same transaction and the
+  # difference between "archived the month" and "kept the first 20k" has to be
+  # readable on the row itself.
+  it "marks a truncated archived body instead of letting it read as complete" do
+    Tenancy.with_business(business) do
+      create(:bento_message, business: business, content: "A" * 15_000, created_at: 400.days.ago)
+      create(:bento_message, business: business, content: "B" * 15_000, created_at: 399.days.ago)
+    end
+    allow(adapter).to receive(:chat).and_return(
+      LmStudio::Response.new(200, { "choices" => [ { "message" => { "content" => "resumo" } } ] })
+    )
+
+    described_class.call(business)
+
+    Tenancy.with_business(business) do
+      archive = BentoLongTermMemory.sole
+      expect(archive.body.length).to be <= described_class::INPUT_CAP
+      expect(archive.body).to end_with(described_class::TRUNCATION_NOTICE)
+      # Both messages start, but the second is cut off mid-message: its tail is gone
+      # with the rows, and the row now says so.
+      expect(archive.body).to include("A" * 1_000)
+      expect(archive.body).to include("B" * 1_000)
+      expect(archive.body).not_to include("B" * 10_000)
+      expect(BentoMessage.count).to eq(0)
+    end
+  end
+
+  it "does not mark a month that fits whole" do
+    Tenancy.with_business(business) do
+      create(:bento_message, business: business, content: "keep this exactly", created_at: 400.days.ago)
+    end
+    allow(adapter).to receive(:chat).and_return(
+      LmStudio::Response.new(200, { "choices" => [ { "message" => { "content" => "resumo" } } ] })
+    )
+
+    described_class.call(business)
+
+    Tenancy.with_business(business) do
+      archive = BentoLongTermMemory.sole
+      expect(archive.body).to include("keep this exactly")
+      expect(archive.body).not_to include(described_class::TRUNCATION_NOTICE)
+    end
+  end
 end

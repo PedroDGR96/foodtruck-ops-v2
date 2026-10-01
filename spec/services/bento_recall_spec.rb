@@ -32,12 +32,20 @@ RSpec.describe BentoRecall do
   # Oldest-on-top is how the block is PRESENTED. The fix must not silently
   # reverse it -- the model reads the digest as a narrative, and reversing it
   # changes the shape of what she is shown.
+  #
+  # CHANGED 2026-09-30. This asserted `dates == dates.sort` on DD/MM/YYYY
+  # strings, which is not chronological order: "28/09/2026" > "01/10/2026"
+  # lexically because "/" sorts after "2". It passed only while the seed dates
+  # stayed inside one month and started failing at midnight on 01/10, with the
+  # service still returning the correct oldest-first order. Comparing parsed
+  # dates asserts the actual contract and cannot break on a month boundary.
   it "still presents the surviving days oldest-first" do
     digest = Tenancy.with_business(business) { described_class.call(days: 30, cap: 6000) }
-    dates = digest.scan(/^### (\d{2}\/\d{2}\/\d{4})$/).flatten
+    dates = digest.scan(/^### (\d{2})\/(\d{2})\/(\d{4})$/)
 
     expect(dates).not_to be_empty
-    expect(dates).to eq(dates.sort)
+    parsed = dates.map { |dd, mm, yyyy| Date.new(yyyy.to_i, mm.to_i, dd.to_i) }
+    expect(parsed).to eq(parsed.sort)
   end
 
   it "never splits a line and never exceeds the cap" do
