@@ -146,10 +146,15 @@ class BentoPromptJob < ApplicationJob
   end
 
   def tool_follow_up_payload(payload, results)
-    text = +"### resultados das ferramentas\n"
+    text = +"#{BentoTool::Boundary.preamble}\n"
     results.each do |result|
+      # Every result is fenced, including the trusted ones. A block whose
+      # provenance is unknown is untrusted by default (see Boundary::PROVENANCE),
+      # so a tool added later without a decision fails closed rather than
+      # landing in her context with the authority of the conversation.
       text << "\n@#{result.name}:\n"
-      text << (result.ok ? result.output.to_s : "FALHA: #{result.error}")
+      text << BentoTool::Boundary.fence(result.name, result.ok ? result.output : result.error,
+                                       ok: result.ok)
       text << "\n"
     end
     text << "\nNão repitas essas ferramentas; usa os resultados para terminar a tua resposta."

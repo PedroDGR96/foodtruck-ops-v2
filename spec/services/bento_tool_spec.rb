@@ -361,14 +361,35 @@ RSpec.describe BentoTool do
     # Both writers are listed explicitly, in TOOLS declaration order. The ledger
     # is a writer for the same reason memory_add is: it commits a durable row
     # about what she said, which a read-only session has no business doing.
+    # music_play and music_stop are WRITERS, deliberately and for a reason:
+    # music_list only reads, but starting and stopping playback changes
+    # something in the room. A read-only session (a guest, a CasaBento tenant)
+    # must not be able to start sound in Pedro's house. So the exhaustive
+    # classification is now three writers, not two.
     it "classifies every tool exactly once" do
       unclassified = described_class::TOOLS.keys - described_class::READ_ONLY_TOOLS
-      expect(unclassified).to eq(%w[memory_add consequence_write])
+      expect(unclassified).to eq(%w[music_play music_stop memory_add consequence_write])
     end
 
     it "refuses a tool that does not exist yet" do
-      expect(described_class.writing?("music_play")).to be(true)
       expect(described_class.writing?("anything_at_all")).to be(true)
+    end
+
+    # CONSENT, structural. She may stop the music SHE started. `music_stop` takes
+    # no argument at all, so there is no input she could supply that names a
+    # process -- the daemon is the only thing that knows its pid, and the client
+    # cannot be aimed at anything else.
+    it "gives music_stop no argument, so it cannot be aimed at a process" do
+      expect(described_class::TOOLS.fetch("music_stop").fetch(:args)).to be_nil
+    end
+
+    it "refuses a shared path and any traversal in a track name" do
+      expect(described_class::TOOLS).to have_key("music_play")
+      %w[.. ../x /etc/passwd a/b].each do |bad|
+        expect { described_class.music_player.validate_name(bad) }.to raise_error(
+          BentoTool::MusicPlayer::Rejected
+        )
+      end
     end
 
     it "allows the readers" do

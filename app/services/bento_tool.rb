@@ -73,6 +73,18 @@ class BentoTool
                      handler: ->(args) { run_file_find(args) } },
     "web_search" => { args: '"query":"<busca>"', description: "pesquisa na internet (até 5 resultados curtos)",
                       handler: ->(args) { run_web_search(args) } },
+    # She cannot hear. Her model's projector is image-only, so music is not a
+    # sense she has -- it is a fact about the room, arriving the way the clock
+    # and the terminal status arrive. The player lives on the HOST (mpv is not
+    # installed in this container) and is reached over loopback, like her TTS
+    # daemons. `music_stop` takes no argument by design: she can stop what she
+    # started and cannot name anything else.
+    "music_list" => { args: '"filter":"<busca, opcional>"', description: "a música de Pedro que podes escolher",
+                      handler: ->(args) { run_music_list(args) } },
+    "music_play" => { args: '"track":"<nome exacto do ficheiro>"', description: "toca uma faixa da biblioteca",
+                      handler: ->(args) { run_music_play(args) } },
+    "music_stop" => { args: nil, description: "para a música que tu começaste",
+                      handler: ->(args) { run_music_stop(args) } },
     "memory_add" => { args: '"kind":"belief"|"self_save","text":"..."', description: "grava uma linha tua (equivalente a @belief/@self_save)",
                       handler: ->(args) { run_memory_add(args) } },
     "consequence_write" => {
@@ -109,6 +121,7 @@ class BentoTool
     file_read
     file_find
     web_search
+    music_list
   ].freeze
 
     # The contract handed to the model along with the world block so it knows the
@@ -291,6 +304,56 @@ class BentoTool
       "· #{file.name} (#{file.created_at.strftime('%d/%m/%Y')})"
     end
     rows.empty? ? "nenhum arquivo encontrado" : rows.join("\n")
+  end
+
+  def self.music_player
+    @music_player ||= BentoTool::MusicPlayer.new
+  end
+
+  # Reset for tests. The player memoizes its client.
+  def self.reset_music_player!
+    @music_player = nil
+  end
+
+  def self.music_enabled?
+    ENV["BENTO_MUSIC_ENABLED"].to_s != "0" && music_player.available?
+  rescue BentoTool::MusicPlayer::PlayerUnavailable
+    false
+  end
+
+  def self.run_music_list(args)
+    return "música indisponível" unless music_enabled?
+
+    tracks = music_player.list(args["filter"].to_s)
+    return "a biblioteca está vazia" if tracks.empty?
+
+    limit = 40
+    shown = tracks.first(limit).map { |t| "· #{t}" }
+    hidden = tracks.size - shown.size
+    shown << "· (+#{hidden} mais)" if hidden.positive?
+    shown.join("\n")
+  rescue BentoTool::MusicPlayer::Rejected, BentoTool::MusicPlayer::PlayerUnavailable => e
+    "música indisponível: #{e.message}"
+  end
+
+  def self.run_music_play(args)
+    return "música desativada" unless music_enabled?
+
+    outcome = music_player.play(args["track"].to_s)
+    "· a tocar: #{outcome['track']}"
+  rescue BentoTool::MusicPlayer::Rejected => e
+    "não toquei: #{e.message}"
+  rescue BentoTool::MusicPlayer::PlayerUnavailable => e
+    "não consegui tocar: #{e.message}"
+  end
+
+  def self.run_music_stop(_args = {})
+    return "música desativada" unless music_enabled?
+
+    outcome = music_player.stop
+    outcome["stopped"] ? "Parei a música." : "Não havia música minha a tocar."
+  rescue BentoTool::MusicPlayer::PlayerUnavailable => e
+    "não consegui parar: #{e.message}"
   end
 
   def self.run_web_search(args)
