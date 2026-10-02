@@ -212,6 +212,46 @@ ALTER SEQUENCE public.bento_consequence_ledger_id_seq OWNED BY public.bento_cons
 
 
 --
+-- Name: bento_dream_revisions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.bento_dream_revisions (
+    id bigint NOT NULL,
+    business_id uuid NOT NULL,
+    kind character varying NOT NULL,
+    old_text text,
+    new_text text NOT NULL,
+    reason text NOT NULL,
+    model character varying NOT NULL,
+    beliefs_digest character varying NOT NULL,
+    status integer DEFAULT 0 NOT NULL,
+    applied_at timestamp(6) without time zone,
+    applied_by_id uuid,
+    created_at timestamp(6) without time zone NOT NULL,
+    updated_at timestamp(6) without time zone NOT NULL
+);
+
+
+--
+-- Name: bento_dream_revisions_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+CREATE SEQUENCE public.bento_dream_revisions_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: bento_dream_revisions_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+--
+
+ALTER SEQUENCE public.bento_dream_revisions_id_seq OWNED BY public.bento_dream_revisions.id;
+
+
+--
 -- Name: bento_files; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -436,6 +476,13 @@ ALTER TABLE ONLY public.bento_consequence_ledger ALTER COLUMN id SET DEFAULT nex
 
 
 --
+-- Name: bento_dream_revisions id; Type: DEFAULT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.bento_dream_revisions ALTER COLUMN id SET DEFAULT nextval('public.bento_dream_revisions_id_seq'::regclass);
+
+
+--
 -- Name: bento_sync_states id; Type: DEFAULT; Schema: public; Owner: -
 --
 
@@ -488,6 +535,14 @@ ALTER TABLE ONLY public.audit_logs
 
 ALTER TABLE ONLY public.bento_consequence_ledger
     ADD CONSTRAINT bento_consequence_ledger_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: bento_dream_revisions bento_dream_revisions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.bento_dream_revisions
+    ADD CONSTRAINT bento_dream_revisions_pkey PRIMARY KEY (id);
 
 
 --
@@ -630,6 +685,34 @@ CREATE INDEX index_bento_consequence_ledger_on_business_id ON public.bento_conse
 --
 
 CREATE INDEX index_bento_consequence_ledger_on_user_message_id ON public.bento_consequence_ledger USING btree (user_message_id);
+
+
+--
+-- Name: index_bento_dream_revisions_on_applied_by_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_bento_dream_revisions_on_applied_by_id ON public.bento_dream_revisions USING btree (applied_by_id);
+
+
+--
+-- Name: index_bento_dream_revisions_on_business_id; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_bento_dream_revisions_on_business_id ON public.bento_dream_revisions USING btree (business_id);
+
+
+--
+-- Name: index_bento_dream_revisions_on_business_id_and_created_at; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_bento_dream_revisions_on_business_id_and_created_at ON public.bento_dream_revisions USING btree (business_id, created_at);
+
+
+--
+-- Name: index_bento_dream_revisions_on_status; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX index_bento_dream_revisions_on_status ON public.bento_dream_revisions USING btree (status);
 
 
 --
@@ -808,6 +891,14 @@ CREATE TRIGGER integration_settings_set_business_id BEFORE INSERT ON public.inte
 
 
 --
+-- Name: bento_dream_revisions fk_rails_06076b659c; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.bento_dream_revisions
+    ADD CONSTRAINT fk_rails_06076b659c FOREIGN KEY (business_id) REFERENCES public.businesses(id);
+
+
+--
 -- Name: integration_settings fk_rails_10f8876694; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -853,6 +944,14 @@ ALTER TABLE ONLY public.bento_files
 
 ALTER TABLE ONLY public.active_storage_variant_records
     ADD CONSTRAINT fk_rails_993965df05 FOREIGN KEY (blob_id) REFERENCES public.active_storage_blobs(id);
+
+
+--
+-- Name: bento_dream_revisions fk_rails_abeda72eab; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.bento_dream_revisions
+    ADD CONSTRAINT fk_rails_abeda72eab FOREIGN KEY (applied_by_id) REFERENCES public.users(id);
 
 
 --
@@ -916,6 +1015,12 @@ ALTER TABLE public.audit_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.bento_consequence_ledger ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: bento_dream_revisions; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.bento_dream_revisions ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: bento_files; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -954,6 +1059,13 @@ CREATE POLICY tenant_isolation ON public.bento_consequence_ledger USING ((busine
 
 
 --
+-- Name: bento_dream_revisions tenant_isolation; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON public.bento_dream_revisions USING ((business_id = (current_setting('app.business_id'::text))::uuid)) WITH CHECK ((business_id = (current_setting('app.business_id'::text))::uuid));
+
+
+--
 -- Name: bento_files tenant_isolation; Type: POLICY; Schema: public; Owner: -
 --
 
@@ -988,6 +1100,7 @@ CREATE POLICY tenant_isolation ON public.integration_settings USING ((business_i
 SET search_path TO "$user", public;
 
 INSERT INTO "schema_migrations" (version) VALUES
+('20261002050000'),
 ('20261001040000'),
 ('20260926000000'),
 ('20260925010000'),
