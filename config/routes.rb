@@ -28,6 +28,12 @@ Rails.application.routes.draw do
   get "/v1/chat/memory-mode", to: "bento_chat#memory_mode"
   post "/v1/chat/memory-mode", to: "bento_chat#set_memory_mode"
 
+  # Pedro's random-track button on the console. NOT a chat endpoint and NOT one
+  # of Bento's tools: it is his control, and it never enters her manifest.
+  # `stop` is a mode flag rather than a path so there is exactly one action and
+  # one shape of request -- nothing here can name a process or a path.
+  post "/v1/chat/music/random", to: "music_random#show"
+
   # Reveal health status on /up that returns 200 if the app boots with no exceptions, otherwise 500.
   # Can be used by load balancers and uptime monitors to verify that the app is live.
   get "up" => "rails/health#show", as: :rails_health_check
