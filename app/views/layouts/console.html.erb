@@ -10,8 +10,32 @@
     <%= javascript_importmap_tags %>
   </head>
   <body data-controller="bento-chat">
-    <div id="bar" aria-hidden="true">
+    <div id="bar">
       <span class="t"><%= @hostname %></span><span>~</span><span><%= @session %></span>
+
+      <!--
+        Pedro's random-track control. This is the CONSOLE layout -- the chat page
+        at :4002 renders console.html.erb and never touches _nav.html.erb, so an
+        earlier version of this button placed there was never on this page at all.
+        It is here for that reason.
+
+        His button, not one of Bento's tools: she chooses her own music, this is
+        the one he reaches for. Posts to the app, the app asks the host daemon.
+        The browser never speaks to the daemon directly, so the consent rules stay
+        in one auditable place. Not rendered for a read_only session, because
+        starting sound in the house is not a read-only act.
+      -->
+      <% unless current_user&.read_only? %>
+        <span class="music-ctl" data-controller="music-random"
+              data-music-random-url-value="<%= v1_chat_music_random_path %>">
+          <button type="button" class="music-btn" data-action="click->music-random#toggle"
+                  data-music-random-target="button"
+                  aria-label="Música aleatória"
+                  title="Toca uma faixa ao acaso. Carrega outra vez para parar.">♫</button>
+          <span class="music-label" data-music-random-target="label"></span>
+        </span>
+      <% end %>
+
       <span class="st"><%= @status_line.presence || "── bootstrap ok" %></span>
     </div>
 
