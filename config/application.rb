@@ -31,6 +31,22 @@ module App
     # Common ones are `templates`, `generators`, or `middleware`, for example.
     config.autoload_lib(ignore: %w[assets tasks generators])
     config.active_job.queue_adapter = :sidekiq
+    # Never write job arguments to the log. `ActiveJob::LogSubscriber` emits
+    # "Performing <Job> ... with arguments: <args.inspect>" whenever
+    # `log_arguments?` is true, and it defaults to true. `BentoPromptJob`
+    # carries the entire generation payload as an argument -- system block,
+    # whole message history, memory blocks, shared-file manifest -- so every
+    # single turn wrote the full conversation to STDOUT, which
+    # `config/environments/production.rb` sends to the container's json-file
+    # log. That is the whole conversation, in plaintext, on disk, for every
+    # message ever sent. The args are also serialised into Redis, so this
+    # setting closes the log copy but not the in-flight Redis copy; the
+    # remaining fix is to enqueue ids instead of a payload.
+    #
+    # Debugging does not lose what it needs: the job logs its own state at
+    # every step that matters (tool counts, budget escalations, self-note
+    # outcomes, rotation) -- never the prompt.
+    config.active_job.log_arguments = false
     config.active_record.schema_format = :sql
     # ActiveStorage's post-commit `touch_attachments` preloads the polymorphic
     # `record` (BentoFile), but that SELECT runs after the `with_business`
