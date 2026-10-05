@@ -1,7 +1,30 @@
 class BentoSelfNotes
-  MAX_NOTE_LENGTH = 300
-  MAX_SELF_SAVE_LENGTH = 1_500
-  MAX_FILE_LENGTH = 12_000
+  # Raised 2026-10-02: a belief line was refused at 300 characters, which is
+  # about one sentence, and a self-save at 1_500. A belief she could not write
+  # down in one sentence was a belief the file silently refused to keep.
+  #
+  # NOTE THE UNITS, they are not the same. The per-entry caps below are measured
+  # in CHARACTERS (`text.length`), while MAX_FILE_LENGTH is measured in BYTES
+  # (`content.bytesize`) because that is what the rotation arithmetic on the file
+  # has to use. Portuguese is not ASCII: accented vowels are two bytes each, so
+  # 1_500 characters of her prose is nearer 1_800 bytes. Anything reasoning about
+  # "how much fits" has to convert, which is why the numbers are called out here
+  # rather than left to be compared as if they were the same quantity.
+  MAX_NOTE_LENGTH = 1_500
+  MAX_SELF_SAVE_LENGTH = 3_000
+  # Doubled from 12_000 once the card moved to 64_000 tokens. This file is injected
+  # into her system block on EVERY prompt (BentoSystemBlock::SELF_SEPARATOR), so
+  # the cap is really a statement about per-request cost, and it now costs about
+  # 5_800 tokens at the measured ~3.47 characters per token -- comfortably inside
+  # the window, but it is paid on every single request, which is the trade this
+  # constant exists to make explicit.
+  #
+  # Raising the per-entry cap 5x while doubling the file cap is worth noticing:
+  # at full length a note now costs five times as much, so a FULL file holds
+  # FEWER long beliefs than the old file held short ones. That is the intended
+  # trade -- fewer, more complete beliefs beat many truncated ones -- but it does
+  # mean the status line's "crenças N" count can drop after this change.
+  MAX_FILE_LENGTH = 24_000
   BELIEF_PREFIX = "@belief"
   SELF_SAVE_PREFIX = "@self_save"
   MARKER_PATTERN = /\A(?:@belief|@self_save):/i
