@@ -27,8 +27,13 @@ module LmStudio
   DEFAULT_TIMEOUT = 300
 
   class Response < Data.define(:status, :body)
+    # `to_i` rather than a bare comparison: a nil status means the client got no
+    # HTTP verdict at all, which BentoPromptJob#retryable_status? already treats
+    # as retryable. Calling `between?` on it raised NoMethodError and took the
+    # whole turn down instead. nil.to_i is 0, so such a response is not a success,
+    # which is the correct reading.
     def success?
-      status.between?(200, 299)
+      status.to_i.between?(200, 299)
     end
   end
 
