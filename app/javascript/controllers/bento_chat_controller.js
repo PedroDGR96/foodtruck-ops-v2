@@ -1214,7 +1214,12 @@ export default class extends Controller {
   // Request body for the completion POST; an attached image travels as an
   // image_id the server resolves into the multimodal payload.
   //
-    // max_tokens must match BentoChatController::DEFAULT_MAX_TOKENS (24_000).
+    // max_tokens must match BentoChatController::DEFAULT_MAX_TOKENS (50_000).
+    // Raised 2026-10-02 with the card, from 24_000: the browser sends its own
+    // value, so this literal — not the server ceiling — is what actually bounded
+    // how much Bento could say, which is why raising the CONTEXT size to 64k
+    // changed nothing about replies being cut off mid-answer. A ceiling is not a
+    // cost: the engine stops on its own, so a higher number buys headroom only.
     // This engine is a *reasoning* model and spends budget on reasoning_content
     // before emitting any visible content, so a small ceiling returns a
     // successful response with empty content — which reaches the console as
@@ -1234,7 +1239,7 @@ export default class extends Controller {
         model: "bento-mvp",
         mode: this.mode,
         messages: [{ role: "user", content: text }],
-        max_tokens: 24000,
+        max_tokens: 50000,
         temperature: 0.85
       }
     const pending = this.pendingImage

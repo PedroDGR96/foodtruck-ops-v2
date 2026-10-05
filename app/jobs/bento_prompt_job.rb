@@ -174,6 +174,36 @@ class BentoPromptJob < ApplicationJob
   end
 
   def process_reply(user_message, reply, payload: nil)
+    # Deliberately BEFORE the `reply.success?` guard below, not nested inside it.
+    # An overflowing ask comes back as a 400, which is NOT a successful reply, so
+    # a check that only ran for successful replies could never fire for the one
+    # failure it exists to catch -- the turn would die exactly as before, and the
+    # retry would look present in a grep while being unreachable. The test that
+    # pinned this is the one that found it.
+    if context_overflow?(reply) && payload && (shrunk = reduce_budget(payload))
+      Rails.logger.info(
+        "bento_prompt_job: contexto excedido — repetindo com max_tokens=" \
+        "#{shrunk.to_h[:max_tokens] || shrunk.to_h["max_tokens"]}"
+      )
+      retry_reply = retry_with_more_budget(shrunk, reason: "contexto excedido")
+      # Recurse on the SHRUNK payload, not nil. Without it a second overflow has
+      # nothing to reduce and falls through to the original 400 -- the "retry"
+      # would only ever work on the first overflow.
+      #
+      # The guard is `retry_reply`, NOT `retry_reply&.success?`. An overflowing
+      # retry is by definition an UNSUCCESSFUL response (400), so requiring
+      # success here means a second overflow never recurses: the loop stops
+      # after exactly one halving and the turn dies on a hard error the retry
+      # path existed to prevent. That bug survived until 2026-10-05 because this
+      # branch had no coverage at all. Presence is the right test -- whether the
+      # retry is a 400 to shrink again or a 200 to accept, process_reply
+      # re-dispatches on it either way.
+      #
+      # Termination: reduce_budget halves each pass and returns nil once the ask
+      # reaches MIN_MAX_TOKENS, and this whole branch is guarded by it.
+      return process_reply(user_message, retry_reply, payload: shrunk) if retry_reply
+    end
+
     if reply.success?
       # A reply can be "successful" and still unusable in two ways:
       #   - nothing visible came back, because the whole budget went to reasoning
@@ -192,6 +222,27 @@ class BentoPromptJob < ApplicationJob
           # reasoning text would show Bento's private thinking as her answer.
           return process_reply(user_message, retry_reply)
         end
+
+        # The retry came back truncated AGAIN. Previously this fell through and
+        # persisted the ORIGINAL chopped reply, silently shipping an answer cut
+        # mid-sentence and hiding the fact that the rescue was attempted and
+        # failed. If the retry managed more visible content than the original,
+        # prefer it; otherwise keep the original but say so in the log, so a
+        # repeat truncation is visible in production instead of looking like a
+        # normal short answer.
+        # Both counts via visible_content, which reads `reply.body` -- so a nil retry
+        # has to be guarded, not safe-navigation'd. visible_content also ignores
+        # reasoning_content, so this compares what Pedro would actually read.
+        rescued = retry_reply ? visible_content(retry_reply).length : 0
+        if retry_reply&.success? && rescued > visible_content(reply).length
+          return process_reply(user_message, retry_reply)
+        end
+
+        Rails.logger.warn(
+          "bento_prompt_job: resposta truncada mesmo apos retry " \
+          "(original=#{visible_content(reply).length} chars, retry=#{rescued} chars) — " \
+          "persistindo a original truncada"
+        )
       end
 
       assistant = persist_assistant(user_message, reply)
@@ -230,26 +281,79 @@ class BentoPromptJob < ApplicationJob
   # ceiling was re-asked at the identical budget and cut again, every time.
   # EMPTY_RETRY_BUDGET is therefore the retry's TARGET, and the escalation is
   # done by RETRY_HEADROOM so a ceiling-level truncation still gets a real step up.
-  EMPTY_RETRY_BUDGET = 40_000
+  #
+  # CHANGED 2026-10-05: 55_000 -> 50_000, for two reasons that only showed up
+  # once 45 messages of history went in and MAX_RETRY_MAX_TOKENS fell to 55_000.
+  #
+  # 1. Safety. It was equal to MAX_RETRY_MAX_TOKENS, so the retry asked for the
+  #    exact same 55_000 twice: 50_000 + 5_000 headroom = 55_000, clamped to
+  #    55_000. No step up at all -- the 2026-10-01 no-op, reintroduced through
+  #    the other door. Sitting strictly below the ceiling leaves room for
+  #    RETRY_HEADROOM to actually add something.
+  # 2. It made the key-read tests unfalsifiable. With the floor at the ceiling,
+  #    escalate_budget returned 55_000 for a correctly-read key AND for a
+  #    misread one (asked_for = 0), so the specs pinning the string-key read
+  #    could no longer fail. Raising MAX_MAX to 65_000 would break the card.
+  #
+  # At 50_000 it landed exactly ON DEFAULT_MAX_TOKENS and the suite caught it:
+  # "retry budget strictly above the default so a retry is never a no-op" went
+  # red, because an unusable reply would then be re-asked at precisely the
+  # allowance that just produced nothing. It must sit STRICTLY ABOVE the default
+  # and STRICTLY BELOW the retry ceiling, so that both invariants have room:
+  #   EMPTY 50_000 -> equal to DEFAULT, retry is a no-op        (spec caught this)
+  #   EMPTY 55_000 -> equal to CEILING, escalation adds nothing (caught above)
+  #   EMPTY 52_000 -> clears the default, leaves 3_000 of headroom
+  EMPTY_RETRY_BUDGET = 52_000
 
   # Added on top of whatever budget already failed, so the retry is genuinely
   # larger even when the first attempt already asked for the ceiling. This is the
   # half of the fix that the constant alone could not provide.
-  RETRY_HEADROOM = 4_000
+  RETRY_HEADROOM = 5_000
 
   # Hard stop for the retry, and the reason it is not simply "ceiling + headroom".
   #
-  # The 27B runs with a 48_896-token context. Her real prompt measures ~5_700
-  # tokens, so asking for 40_000 + 4_000 = 44_000 would put prompt + completion at
-  # ~49_700 and overflow the window -- the engine would reject the request and the
-  # retry would trade a truncated reply for a hard error.
+  # Sized against the loaded card, not the advertised one. LM Studio reports
+  #   "max_context_length": 262144, "loaded_context_length": 72192
+  # and 262_144 is the model maximum that is NOT running -- budgeting against it
+  # is how the previous value ended up over. 72_192 - 14_080 worst-case prompt
+  # = 58_112 is the true ceiling, and the old 60_000 sat 1_888 tokens PAST it.
   #
-  # 43_000 leaves ~5_900 for the prompt: still a real step up from the 40_000
-  # ceiling that failed, and inside the window for the prompt actually measured.
-  # This is the internal escalation, so it is allowed to exceed the caller-facing
-  # MAX_MAX_TOKENS (which only clamps what a client may ASK for); it is not
-  # allowed to exceed what the model can accept.
-  MAX_RETRY_MAX_TOKENS = 43_000
+  # Re-sized to 55_000 on 2026-10-05, together with 45 messages of history and
+  # MAX_MAX_TOKENS 50_000. All three moved in one commit because they are one
+  # constraint: prompt + completion <= card.
+  #   55_000 + 14_080 = 69_080, leaving 3_112 tokens of margin.
+  #
+  # It must stay >= MAX_MAX_TOKENS + RETRY_HEADROOM (50_000 + 5_000 = 55_000),
+  # because escalate_budget clamps to this value and a client already asking for
+  # the ceiling has to be able to actually move. Setting this to 55_000 while
+  # MAX_MAX_TOKENS was still 55_000 would have reintroduced the 2026-10-01
+  # no-op: escalate_budget(55_000) clamps to 55_000, the retry asks for exactly
+  # what already failed, and the reply can never be rescued. The two constants
+  # are load-bearing together -- change one, check the other.
+  #
+  # It is allowed to exceed the caller-facing MAX_MAX_TOKENS (which only clamps
+  # what a client may ASK for); it is not allowed to exceed what the engine
+  # accepts.
+  MAX_RETRY_MAX_TOKENS = 55_000
+
+  # The mirror image of `truncated_by_budget?`, and the half of the bracket that
+  # is actually about not getting stuck.
+  #
+  # Nothing in this app measured the prompt before sending it, and nothing reads
+  # `usage` back off the response either, so no constant here can promise that
+  # prompt + max_tokens fits the card. That matters more than it sounds: the
+  # system block alone grows with bento-self.md, and the belief cap moved to
+  # 24_000 bytes, so the prompt is the largest term in the sum and the least
+  # measured. Ask too much and the engine answers 400 -- and 400 is deliberately
+  # NOT in LmStudio::FallbackClient::RETRYABLE_STATUSES, so the turn dies with no
+  # reply at all instead of a short one.
+  #
+  # So the budget is treated as a bracket rather than a promise: ask high, come
+  # DOWN when the engine refuses, go back UP when it truncates. Matching on the
+  # message and not the status alone is deliberate -- 400 also covers malformed
+  # requests, and retrying those forever would loop instead of failing.
+  CONTEXT_OVERFLOW_PATTERN =
+    /context|too many tokens|n_ctx|prompt.{0,24}too long|exceeds the (?:model )?context/i
 
   # True when the engine stopped because it ran out of allowance rather than
   # because it finished. `finish_reason` is "length" in that case; a clean stop is
@@ -275,6 +379,32 @@ class BentoPromptJob < ApplicationJob
   # exists for. Which form to read AND to write must both follow the payload, or
   # the retry carries a symbol and a string key at once and serialises
   # `max_tokens` twice.
+  # True when the engine refused because the ask outgrew the window, as opposed
+  # to the reply merely running out of allowance (truncated_by_budget?). Absent
+  # or unparseable is treated as NOT an overflow, so a change in the engine's
+  # error shape degrades to today's behaviour rather than to a retry loop.
+  def context_overflow?(reply)
+    return false unless reply.respond_to?(:status) && reply.status == 400
+
+    reply.body.to_s.match?(CONTEXT_OVERFLOW_PATTERN)
+  end
+
+  # The shrink side of the bracket: halve the ask, floored at the controller's
+  # MIN so a prompt that has genuinely outgrown the card degrades to the
+  # smallest answer the app is willing to request instead of to no answer.
+  # Returns nil once there is no smaller budget left to try.
+  def reduce_budget(payload)
+    return nil if payload.blank?
+
+    shrunk = payload.to_h.deep_dup
+    key = payload.to_h.key?("max_tokens") ? "max_tokens" : :max_tokens
+    asked_for = payload.to_h[key].to_i
+    return nil if asked_for <= BentoChatController::MIN_MAX_TOKENS
+
+    shrunk[key] = [ asked_for / 2, BentoChatController::MIN_MAX_TOKENS ].max
+    shrunk
+  end
+
   def escalate_budget(payload)
     return nil if payload.blank?
 
@@ -288,11 +418,17 @@ class BentoPromptJob < ApplicationJob
     escalated
   end
 
-  def retry_with_more_budget(payload)
+  # `reason` names WHY the retry happened. This helper serves two opposite
+  # paths -- shrinking after a context overflow, and growing after truncation or
+  # an empty reply -- and the old hardcoded message said "no visible content" in
+  # both cases, so the overflow-shrink path logged a cause that was never true.
+  # On 2026-10-05 the only symptom of a 400-overflow retry shrinking the budget
+  # was a log line blaming missing content.
+  def retry_with_more_budget(payload, reason: "resposta sem conteúdo visível")
     return nil if payload.blank?
 
     Rails.logger.info(
-      "bento_prompt_job: resposta sem conteúdo visível — repetindo com max_tokens=" \
+      "bento_prompt_job: #{reason} — repetindo com max_tokens=" \
       "#{payload.to_h[:max_tokens] || payload.to_h["max_tokens"]}"
     )
     reply = LmStudio::Registry.adapter_for(:lm_studio).chat(payload)

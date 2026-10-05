@@ -141,9 +141,19 @@ RSpec.describe BentoMemoryCompactor do
   # difference between "archived the month" and "kept the first 20k" has to be
   # readable on the row itself.
   it "marks a truncated archived body instead of letting it read as complete" do
+    # CHANGED 2026-10-05: the two messages sat at 400 and 399 days ago, which is
+    # 2025-08-31 and 2025-09-01 -- two DIFFERENT months. `sole` therefore failed
+    # once both months actually archived. It only passed before because the
+    # month-boundary bug silently dropped the 31st, leaving one archive and hiding
+    # that the test was never testing truncation within a single month.
+    # Both messages now sit inside ONE month, which is what "is the body
+    # truncated" actually requires.
+    period = 400.days.ago.to_date.beginning_of_month
     Tenancy.with_business(business) do
-      create(:bento_message, business: business, content: "A" * 15_000, created_at: 400.days.ago)
-      create(:bento_message, business: business, content: "B" * 15_000, created_at: 399.days.ago)
+      create(:bento_message, business: business, content: "A" * 15_000,
+                             created_at: period + 3.days)
+      create(:bento_message, business: business, content: "B" * 15_000,
+                             created_at: period + 4.days)
     end
     allow(adapter).to receive(:chat).and_return(
       LmStudio::Response.new(200, { "choices" => [ { "message" => { "content" => "resumo" } } ] })
@@ -161,6 +171,43 @@ RSpec.describe BentoMemoryCompactor do
       expect(archive.body).to include("B" * 1_000)
       expect(archive.body).not_to include("B" * 10_000)
       expect(BentoMessage.count).to eq(0)
+    end
+  end
+
+  # REGRESSION 2026-10-05. `rows_for_period` used `period.end_of_month` as the
+  # inclusive upper bound. `period` is a Date, so that bound is midnight on the
+  # last day, and the query compiled to BETWEEN '2025-08-01' AND '2025-08-31'
+  # -- dropping every message written after 00:00 on the final day of the month.
+  #
+  # `eligible_groups` still grouped those messages into the period, so
+  # rows_for_period returned [] and the period was counted as `skipped`. The call
+  # reported success (archived: 0, skipped: 1) while that month was never
+  # compacted. A whole day of every month, invisible.
+  #
+  # This pins the last day specifically, at a time that is unambiguously not
+  # midnight. `400.days.ago` happened to land on a month's last day, which is why
+  # this surfaced at all; the fix is the half-open `...period.next_month`.
+  it "archives a message written late on the LAST day of the month" do
+    period = 400.days.ago.to_date.beginning_of_month
+    last_day = period.end_of_month
+    late = Time.utc(last_day.year, last_day.month, last_day.day, 19, 48, 33)
+    message = nil
+
+    Tenancy.with_business(business) do
+      message = create(:bento_message, business: business, role: "user",
+                                     content: "fato do ultimo dia", created_at: late)
+    end
+    allow(adapter).to receive(:chat).and_return(
+      LmStudio::Response.new(200, { "choices" => [ { "message" => { "content" => "resumo" } } ] })
+    )
+
+    result = described_class.call(business)
+
+    expect(result[:archived]).to eq(1)
+    expect(result[:skipped]).to eq(0)
+    Tenancy.with_business(business) do
+      expect(BentoLongTermMemory.sole.body).to include("fato do ultimo dia")
+      expect(BentoMessage.where(id: message.id)).not_to exist
     end
   end
 

@@ -10,19 +10,28 @@ RSpec.describe BentoHistory do
     end
   end
 
-  it "returns the last 20 user+assistant messages, oldest first" do
+  it "returns the last DEFAULT_LIMIT user+assistant messages, oldest first" do
+    # Raised from 20 to 45 on 2026-10-05. This spec used to hardcode 20 and 25
+    # rows, so it would have failed on the raise for the wrong reason -- it
+    # would read as "the history window broke" instead of "the window is
+    # deliberately wider now". Driving it off the constant keeps it asserting
+    # the ordering and the newest-N contract, which are the things that matter,
+    # and leaves the size itself to the budget spec that depends on it.
     now = Time.current
+    extra = 10
+    total = described_class::DEFAULT_LIMIT + extra
     Tenancy.with_business(business) do
-      25.times do |i|
-        make_message("user", "mensagem #{i}", now - (25 - i).minutes)
+      total.times do |i|
+        make_message("user", "mensagem #{i}", now - (total - i).minutes)
       end
     end
 
     history = Tenancy.with_business(business) { BentoHistory.call }
 
-    expect(history.length).to eq(20)
-    expect(history.first[:content]).to eq("mensagem 5")
-    expect(history.last[:content]).to eq("mensagem 24")
+    expect(described_class::DEFAULT_LIMIT).to eq(45)
+    expect(history.length).to eq(described_class::DEFAULT_LIMIT)
+    expect(history.first[:content]).to eq("mensagem #{extra}")
+    expect(history.last[:content]).to eq("mensagem #{total - 1}")
     expect(history.map { |entry| entry[:role] }).to all(eq("user"))
   end
 

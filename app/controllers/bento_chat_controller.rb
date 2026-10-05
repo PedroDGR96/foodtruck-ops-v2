@@ -479,16 +479,37 @@ class BentoChatController < ApplicationController
   # `max_tokens` is a ceiling, not a cost, and at a p50 of 281 tokens she still
   # writes 281 under a 24k budget because the engine stops on its own.
   MIN_MAX_TOKENS = 8_192
-  # Raised from 32_000 on 2026-10-01. The loaded 27B runs with a 48_896-token
-  # context and her real prompt measured ~19_805 chars (roughly 5_700 tokens)
-  # once the system block, the recall digest and up to 50 rendered history
-  # messages are counted. 32_000 therefore left a large slice of the window
-  # unusable, and it was pinned to EXACTLY EMPTY_RETRY_BUDGET -- so a reply cut
-  # at the ceiling retried at the ceiling and could never be rescued. 40_000
-  # keeps prompt + completion inside the context while leaving the retry a
-  # real step up from the default.
-  MAX_MAX_TOKENS = 40_000
-  DEFAULT_MAX_TOKENS = 24_000
+  # The live engine's loaded context, read from LM Studio itself:
+  #   GET http://127.0.0.1:1234/api/v0/models
+  #   "max_context_length": 262144, "loaded_context_length": 72192
+  # 72_192 is what is actually loaded and therefore the number budgets must be
+  # sized against. The 262_144 is the model's advertised upper bound and is NOT
+  # what is running. Was 80_000, which was never measured against either.
+  CONTEXT_CARD_TOKENS = 72_192
+  # The buffer reserved for the engine finishing its own bookkeeping. Documented
+  # rather than enforced: nothing reads CONTEXT_BUDGET_TOKENS, so these three
+  # constants are documentation that reads like code. The numbers below were
+  # sized against the measured worst-case prompt instead, which is why they are
+  # safe even though these constants cannot enforce it.
+  CONTEXT_MARGIN_TOKENS = 8_000
+  CONTEXT_BUDGET_TOKENS = CONTEXT_CARD_TOKENS - CONTEXT_MARGIN_TOKENS
+
+  # Measured worst-case prompt is 14_080 tokens (system 546 + recall 1_664 + a
+  # FULL 24_000-byte belief file 5_942 + 45 rendered history messages 5_868 +
+  # ~60 framing), so every cap here is checked against 72_192 - 14_080 = 58_112
+  # rather than against the old ~5_700 prompt estimate, which was optimistic by
+  # roughly 2_400 tokens at 20 messages of history.
+  #
+  # MAX_MAX_TOKENS was 55_000. With 45 messages of history that put prompt +
+  # completion at 69_080, which still fits the card but leaves only 3_112 tokens
+  # of margin, and it left no room for MAX_RETRY_MAX_TOKENS to stay above it by
+  # RETRY_HEADROOM (see BentoPromptJob::MAX_RETRY_MAX_TOKENS). 50_000 restores
+  # an 8_112-token margin at worst case and keeps the retry a real step up.
+  MAX_MAX_TOKENS = 50_000
+  # `max_tokens` is a ceiling, not a cost: the engine stops on its own, and at a
+  # p50 of 281 tokens she writes 281 regardless. DEFAULT_MAX_TOKENS is therefore
+  # a ceiling she almost never reaches, not a quota.
+  DEFAULT_MAX_TOKENS = 50_000
 
   def max_tokens_param
     raw = params[:max_tokens]

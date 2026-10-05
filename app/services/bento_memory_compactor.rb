@@ -52,7 +52,22 @@ class BentoMemoryCompactor
   end
 
   def rows_for_period(period)
-    BentoMessage.where(role: %w[user assistant], created_at: period.beginning_of_month..period.end_of_month)
+    # `period` is a Date (see eligible_groups), so `period.end_of_month` is the
+    # Date 2025-08-31 -- midnight, NOT end of day. Using it as an inclusive
+    # range bound compiled to BETWEEN '2025-08-01' AND '2025-08-31 00:00:00',
+    # which silently discarded every message written after midnight on the last
+    # day of the month.
+    #
+    # That is not a rare edge: a message at 19:48 on the 31st is invisible, so a
+    # whole final day of every month was skipped. `eligible_groups` grouped those
+    # messages into the period, `rows_for_period` then returned [] for it, and
+    # the period was counted as `skipped` rather than archived. Her long-term
+    # memory was quietly going uncompacted at month boundaries while the call
+    # still reported success (archived: 0, skipped: 1).
+    #
+    # Half-open A...B, where B is the START of the next month, is exact and has no
+    # last-day arithmetic to get wrong.
+    BentoMessage.where(role: %w[user assistant], created_at: period.beginning_of_month...period.next_month)
                  .where("created_at < ?", BentoMemoryConfig::RETENTION_DAYS.days.ago)
                  .order(:created_at, :id)
                  .to_a

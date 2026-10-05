@@ -178,8 +178,18 @@ RSpec.describe BentoSelfNotes do
     end
 
     it "names the batch message for the log with every rejection reason" do
-      batch = described_class.append_all([ "bom dia", "bom dia", "a" * 500 ])
+      # CHANGED 2026-10-05: the oversize probe was `"a" * 500`, which was correct
+      # while MAX_NOTE_LENGTH was 300. That constant rose to 1_500 in d623587
+      # ("Let her write a belief down in more than one sentence") and this spec was
+      # left behind, so the third entry was silently ACCEPTED -- the batch had one
+      # rejection instead of two and the assertion went red for a reason that had
+      # nothing to do with the log message under test.
+      #
+      # Driven off the constant so raising the cap again cannot quietly break it.
+      oversize = "a" * (described_class::MAX_NOTE_LENGTH + 1)
+      batch = described_class.append_all([ "bom dia", "bom dia", oversize ])
 
+      expect(batch.persisted).to eq(1)
       expect(batch.message).to include("bento_self_notes: 1/3")
       expect(batch.message).to include("belief(duplicate)")
       expect(batch.message).to include("belief(oversize)")

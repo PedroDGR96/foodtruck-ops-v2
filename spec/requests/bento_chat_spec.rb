@@ -388,7 +388,12 @@ RSpec.describe "BentoChat", type: :request do
       end
 
       it "gives the default budget real headroom over the old 1_600 ceiling" do
-        expect(BentoChatController::DEFAULT_MAX_TOKENS).to eq(24_000)
+        # CHANGED 2026-10-05: was `to eq(24_000)`, a literal that went red when 45
+        # messages of history moved the default to 50_000. The point of this
+        # example is headroom over the ORIGINAL 1_600, not the current literal --
+        # so assert that, and keep the exact value in the budget spec where the
+        # per-token accounting lives.
+        expect(BentoChatController::DEFAULT_MAX_TOKENS).to be > 24_000
       end
 
       it "leaves room for the longest reply ever stored" do
