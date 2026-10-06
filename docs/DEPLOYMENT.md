@@ -133,13 +133,25 @@ the row honestly so the console can say something true.
 ### Install
 
 ```bash
-mkdir -p ~/.local/state/bento-reaper          # systemd append: does not create it
 cp config/systemd/bento-message-reap.{service,timer} ~/.config/systemd/user/
 cp config/systemd/bento-whisper.service        ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable --now bento-message-reap.timer
 systemctl --user enable --now bento-whisper.service
 ```
+
+The reaper service is `After=`/`Requires=bentolocal-ops.service`, so it waits for the
+stack that starts the containers, and it runs the sweep inside the **`web`** container
+rather than `worker` — if the worker is down, which is one of the failures this exists
+to cover, `web` and the database can still be reached. Output goes to the journal, so
+there is no log directory to create.
+
+> **Check the installed copy against the repo copy.** These units also exist under
+> `~/.config/systemd/user/`, and the installed pair is not automatically the repo pair.
+> A hand-installed variant was found passing `bento:messages:reap[7200]`, which reaps on
+> two hours while the reason it stores claims 40 minutes — see below. After any change
+> here, `diff ~/.config/systemd/user/bento-message-reap.service config/systemd/bento-message-reap.service`
+> and re-copy.
 
 These are **user** units, so they only fire without an active login session while
 lingering is enabled — check with `loginctl show-user "$USER" -p Linger`. If that
@@ -152,7 +164,20 @@ is the exact failure it exists to prevent.
 ```bash
 systemctl --user list-timers bento-message-reap.timer   # next elapse, last run
 systemctl --user start bento-message-reap.service       # run one sweep now
-tail -n 20 ~/.local/state/bento-reaper/reaper.log       # "bento:messages:reap reaped=N"
+journalctl --user -u bento-message-reap.service -n 20   # "bento:messages:reap reaped=N"
+```
+
+The unit's `WorkingDirectory` and its `ExecStart` binary are both **host** paths, and
+the test suite only ever runs inside a container (checkout bind-mounted at `/rails`,
+docker not installed) — so no spec can confirm either resolves on the operator's box.
+Check them there:
+
+```bash
+UNIT=~/.config/systemd/user/bento-message-reap.service
+sed -n 's/^WorkingDirectory=//p' "$UNIT" | sed "s|%h|$HOME|" \
+  | xargs -I{} test -d {} && echo "WorkingDirectory OK" || echo "WorkingDirectory MISSING"
+sed -n 's|^ExecStart=\([^ ]*\).*|\1|p' "$UNIT" \
+  | xargs -I{} test -x {} && echo "ExecStart binary OK" || echo "ExecStart binary MISSING"
 ```
 
 The sweep runs `bento:messages:reap` **without** an age argument, so it reaps on
