@@ -1,7 +1,7 @@
 import { Controller } from "@hotwired/stimulus"
 
 const THEMES = ["orange", "indigo", "emerald", "rose"]
-const STORAGE_KEY = "foodtruck-theme"
+const STORAGE_KEY = "bentolocal-theme"
 
 export default class extends Controller {
   static targets = ["dot"]

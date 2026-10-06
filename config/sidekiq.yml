@@ -1,3 +1,14 @@
-:concurrency: 5
-:queues:
-  - default
+# The LAN model fleet is effectively single-slot per box (mi50 27B + two
+# fallback distills, one generation at a time each). Firing five chats in
+# parallel saturates every slot at once and turns bursts into serialized waits
+# plus 429/502/503 storms; two is enough for one human + the loops and keeps
+# each box serving at most one generation at a time.
+  :concurrency: 2
+  :queues:
+    - default
+    # Maintenance sweeps (the stuck-message reaper) must not queue behind the
+    # generations they audit. Without this the reaper waits behind the exact
+    # backlog it exists to conclude, and the silent-queue failure returns in a
+    # new disguise. It is listed last so it never takes a worker slot ahead of
+    # real conversation work when both are pending.
+    - maintenance
