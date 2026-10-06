@@ -1,0 +1,15 @@
+[Unit]
+Description=Bento fleet proxy (Traycer fallback chain + reasoning guard)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /home/pedrp/Desktop/bentolocal-ops/bin/bento-fleet-proxy.py --port 8002 --engine-servers mi50 --engine-wait 60
+Restart=always
+RestartSec=3
+StandardOutput=append:/home/pedrp/.local/state/bento-fleet-proxy/proxy.log
+StandardError=append:/home/pedrp/.local/state/bento-fleet-proxy/proxy.log
+
+[Install]
+WantedBy=default.target
