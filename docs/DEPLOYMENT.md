@@ -71,16 +71,34 @@ after any schema migration.
 ### 4) Health checks
 
 The container exposes `/up` (`rails/health#show`), which returns `200` when the
-app boots against a healthy database and `500` otherwise. Use it as the
-container healthcheck and load-balancer probe:
+app boots against a healthy database and `500` otherwise.
+
+**Which port you use depends on where the probe runs**, because the production service
+publishes `"4002:3000"` — `4002` on the host, `3000` inside the container:
+
+| Probe runs | Correct address | Why |
+|---|---|---|
+| Inside the container (Docker/Compose healthcheck) | `http://localhost:3000/up` | The image runs `bin/rails server -b 0.0.0.0` (`EXPOSE 3000`); nothing listens on `4002` in there. |
+| Outside it, from the host (load-balancer, `curl` by hand) | `http://localhost:4002/up` | That is the published host-side port. |
+
+So for the **container healthcheck**:
 
 ```yaml
 healthcheck:
-  test: ["CMD", "curl", "-sSf", "http://localhost:4002/up"]
+  test: ["CMD", "curl", "-sSf", "http://localhost:3000/up"]
   interval: 15s
   timeout: 10s
   retries: 3
 ```
+
+A load-balancer probe sitting outside the container network uses `4002` instead.
+
+> The `dev` profile is the odd one out: it overrides the command with
+> `rails server -b 127.0.0.1 -p 4002`, so the dev container really does answer on
+> `4002` and not on `3000`. Verified: inside the dev container `4002` returns `200`
+> and `3000` refuses the connection. Do not copy the dev port into a production
+> healthcheck, and do not "fix" a dev healthcheck that says `4002` — it is correct
+> for the profile it is in.
 
 ## Multi-tenant security in production
 
