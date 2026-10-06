@@ -29,6 +29,7 @@ import json
 import os
 import socket
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -45,8 +46,13 @@ RETRYABLE_STATUSES = (429, 502, 503)
 # already places each of these on the right box, so one upstream URL covers
 # the whole chain.
 FALLBACK_MODELS = (
-    "qwen3.8-9b-distill-uncensored-heretic",
+    # Order is spare capacity, not preference. The nvfp4 sits on a box with
+    # room for two, while the distill shares a box that allows one and is
+    # usually already busy - so a stall that put the distill first cost an
+    # extra failing hop (502 at the concurrency limit) before reaching a
+    # spare that could actually answer.
     "qwen3.8-9b-heretic-uncensored-nvfp4",
+    "qwen3.8-9b-distill-uncensored-heretic",
 )
 REASONING_KEYS = ("reasoning_content", "reasoning", "thinking")
 OPEN = "<think>"
@@ -62,7 +68,84 @@ STATS = {
     "last_fallback": None,
     "last_skip": None,
     "last_stall": None,
+    "client_gave_up": 0,
+    "last_client_gave_up": None,
+    "empty_answers": 0,
+    "last_empty": None,
+    "spares_skipped": 0,
+    "last_skipped_spare": None,
 }
+
+
+# ---------------------------------------------------------------------------
+# Spare health
+#
+# .85 is expected to shut down without warning and be unreachable for a while.
+# Without memory of that, putting it first in FALLBACK_MODELS means every single
+# request pays a failed hop to a dead box before reaching .245 -- and a spare is
+# given no wait budget (only `engine_model` gets one), so it waits the full
+# UPSTREAM_TIMEOUT. The order that is correct when every box is up becomes the
+# worst order precisely when a box is down.
+#
+# Mirrors the Rails FallbackClient's SpareHealth: a hard failure skips the box for
+# TTL seconds, a BUSY status skips it only for BUSY_TTL, and a success forgets
+# everything so a recovered box is picked up with no restart and no edit. Busy is
+# not down -- 429/503 means alive with no free slot, which heals in seconds.
+#
+# Unlike Rails there is no probe: the answer comes from real requests, which is
+# both free and fresher than any liveness check could be.
+SPARE_FAILURE_TTL = 60
+SPARE_BUSY_TTL = 5
+SPARE_BUSY_STATUSES = (429, 503)
+
+_SPARE_HEALTH = {}
+_SPARE_HEALTH_LOCK = threading.Lock()
+
+
+def spare_usable(model):
+    """False only while a recent failure says this box is not worth asking."""
+    with _SPARE_HEALTH_LOCK:
+        entry = _SPARE_HEALTH.get(model)
+        if entry is None:
+            return True
+        if time.monotonic() - entry["at"] >= entry["ttl"]:
+            # Expired. Forget it so the dict cannot grow without bound.
+            del _SPARE_HEALTH[model]
+            return True
+    return False
+
+
+def record_spare_failure(model, status=None):
+    """`busy` covers both a concurrency answer and a stall: alive, just full."""
+    busy = status in SPARE_BUSY_STATUSES or status is None
+    with _SPARE_HEALTH_LOCK:
+        _SPARE_HEALTH[model] = {
+            "at": time.monotonic(),
+            "ttl": SPARE_BUSY_TTL if busy else SPARE_FAILURE_TTL,
+            "status": status,
+        }
+
+
+def note_spare_success(model):
+    with _SPARE_HEALTH_LOCK:
+        _SPARE_HEALTH.pop(model, None)
+
+
+def usable_attempts(attempts, engine):
+    """Drop spares a recent failure marked unusable -- but never below one.
+
+    The engine is never dropped: this exists to skip spares, and a stale verdict
+    must not be able to wedge the only model still up. If filtering would empty
+    the chain, try everything anyway, which is what the Rails side does too.
+    """
+    keep = [m for m in attempts if m == engine or spare_usable(m)]
+    if not keep or len(keep) == len(attempts):
+        return attempts
+
+    skipped = [m for m in attempts if m not in keep]
+    STATS["spares_skipped"] += len(skipped)
+    STATS["last_skipped_spare"] = skipped
+    return keep
 
 
 class UpstreamError(Exception):
@@ -172,10 +255,14 @@ def clean_sse_line(line, state):
             choice.pop(key, None)
         delta = choice.get("delta")
         if isinstance(delta, dict):
+            if delta.get("tool_calls"):
+                state["tool"] = True
             for key in REASONING_KEYS:
                 delta.pop(key, None)
             if isinstance(delta.get("content"), str):
                 delta["content"] = clean_message_text(delta["content"], state)
+                if delta["content"]:
+                    state["said"] = True
     return b"data: " + json.dumps(event).encode("utf-8") + b"\n"
 
 
@@ -315,11 +402,13 @@ def main():
                 self.end_headers()
                 self.wfile.write(body)
             except (BrokenPipeError, ConnectionResetError):
-                # The client gave up first. It is not our problem to report.
+                # The client gave up first. It is not our problem to report,
+                # except that the *timing* of it is the whole diagnosis.
+                self.client_gave_up()
                 self.close_connection = True
 
         def send_stream(self, response, model, first=b""):
-            state = {"in_think": False, "pending": ""}
+            state = {"in_think": False, "pending": "", "said": False, "tool": False}
             buffer = b""
             try:
                 self.send_response(200)
@@ -348,8 +437,20 @@ def main():
                         + b"}}]}\n\n"
                     )
                 self.wfile.flush()
+                if not (state["said"] or state["pending"] or state["tool"]):
+                    # The engine answered with literally nothing to show: no
+                    # words, no tool call, just reasoning we filtered away.
+                    # Bento's turn then ends in silence with no clue why, so
+                    # say it out loud instead of losing it.
+                    STATS["empty_answers"] += 1
+                    STATS["last_empty"] = model
+                    self.log_message(
+                        "%s answered with nothing but filtered reasoning - "
+                        "this turn ends in silence",
+                        model,
+                    )
             except (BrokenPipeError, ConnectionResetError):
-                pass
+                self.client_gave_up()
             finally:
                 self.close_connection = True
 
@@ -374,12 +475,32 @@ def main():
                 )
             return self.forward(self.read_body())
 
+        def client_gave_up(self):
+            """The caller hung up before we finished answering.
+
+            Bento's real caller is opencode, and it has a patience of its own
+            that we cannot see from here. If our wait budget is longer than
+            that patience we hand back a perfectly good answer to nobody, and
+            Bento's turn ends in silence with nothing in the log to explain it.
+            So the moment a client leaves early, say how long it stayed.
+            """
+            waited = time.monotonic() - getattr(self, "_started", time.monotonic())
+            STATS["client_gave_up"] += 1
+            STATS["last_client_gave_up"] = round(waited, 1)
+            self.log_message(
+                'client left after %.1fs - our budget is %ss, so the answer '
+                "arrived too late to be used",
+                waited,
+                args.engine_wait,
+            )
+
         def do_POST(self):
             return self.forward(self.read_body())
 
         def forward(self, body):
             STATS["requests"] += 1
             started = time.monotonic()
+            self._started = started
             streaming = False
             payload = None
             is_chat = self.path.split("?", 1)[0].rstrip("/").endswith("/v1/chat/completions")
@@ -419,6 +540,7 @@ def main():
                     attempts = [args.engine_model] + chain_now
             else:
                 attempts = [None]
+            attempts = usable_attempts(attempts, args.engine_model)
             for index, model in enumerate(attempts):
                 if payload is not None and model != attempts[0]:
                     body = json.dumps(dict(payload, model=model)).encode("utf-8")
@@ -437,6 +559,7 @@ def main():
                 except UpstreamStalled:
                     if connection is not None:
                         connection.close()
+                    record_spare_failure(model)
                     if index < len(attempts) - 1:
                         STATS["stalls"] += 1
                         STATS["last_stall"] = {
@@ -458,6 +581,10 @@ def main():
                         model,
                     )
                 except UpstreamError as error:
+                    if error.status in RETRYABLE_STATUSES:
+                        record_spare_failure(model, error.status)
+                    else:
+                        note_spare_success(model)
                     if error.status in RETRYABLE_STATUSES and index < len(attempts) - 1:
                         STATS["fallbacks"] += 1
                         STATS["last_fallback"] = {
@@ -467,6 +594,7 @@ def main():
                         }
                         continue
                     return self.send_buffered(error.status, error.headers, error.body, model)
+                note_spare_success(model)
                 if streaming:
                     STATS["last_model"] = model
                     return self.send_stream(response, model, first)
