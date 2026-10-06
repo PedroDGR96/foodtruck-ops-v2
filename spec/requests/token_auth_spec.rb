@@ -284,17 +284,33 @@ RSpec.describe "Token auth", type: :request do
       expect(response).to have_http_status(:accepted)
     end
 
-    it "lets an admin token write" do
-      mock = LmStudio::MockClient.new
-      LmStudio::Registry.register(:lm_studio, mock)
-      _, raw = issue_token(scope: "admin")
+    it "refuses to mint the retired admin scope over the API" do
+      # Loudly, rather than minting a token that behaves like writer while
+      # claiming to be something more.
+      _, raw = issue_token(scope: "writer")
+
+      post "/v1/chat/tokens",
+           params: { scope: "admin", name: "pretender" },
+           headers: bearer(raw),
+           as: :json
+
+      expect(response).to have_http_status(:unprocessable_entity)
+      expect(response.body).to match(/scope/i)
+    end
+
+    it "refuses a write from a token whose scope was retired" do
+      # Defence in depth for the case the validation above already prevents: a
+      # row that predates the change still carries `admin` on disk, and it must
+      # not inherit writer's rights once admin no longer exists.
+      token, raw = issue_token(scope: "writer")
+      tenancy { token.update_column(:scope, "admin") }
 
       post "/v1/chat/completions",
            params: { model: "bento-mvp", messages: [ { role: "user", content: "oi" } ] },
            headers: bearer(raw),
            as: :json
 
-      expect(response).to have_http_status(:accepted)
+      expect(response).to have_http_status(:forbidden)
     end
 
     it "does not scope a browser session, which carries no token" do
