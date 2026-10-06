@@ -34,6 +34,14 @@ Rails.application.routes.draw do
   # one shape of request -- nothing here can name a process or a path.
   post "/v1/chat/music/random", to: "music_random#show"
 
+  # Terminal access for bin/bento. A bearer credential, minted and revoked by the
+  # person it belongs to -- Token.where(user_id: current_user.id) in every action,
+  # so the policy's blanket true cannot reach another user's tokens.
+  get "/v1/chat/tokens", to: "tokens#index"
+  post "/v1/chat/tokens", to: "tokens#create"
+  delete "/v1/chat/tokens/:id", to: "tokens#destroy"
+
+
   # Reveal health status on /up that returns 200 if the app boots with no exceptions, otherwise 500.
   # Can be used by load balancers and uptime monitors to verify that the app is live.
   get "up" => "rails/health#show", as: :rails_health_check

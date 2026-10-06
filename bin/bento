@@ -1,0 +1,202 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# bin/bento — terminal client for the Bento Local console.
+#
+#   bento                           prompt for a message and wait for the reply
+#   bento "oi bento"                send a one-shot message and wait for the reply
+#   bento status                    print the runtime snapshot (same as /status)
+#   bento login [email]             device login; issues and stores a bearer token
+#   bento tokens                    list API tokens
+#   bento revoke <id>               deactivate an API token
+#
+# Reads BENTO_URL (default http://127.0.0.1:4002) and, unless BENTO_TOKEN is
+# set, the bearer token stored at ~/.config/bento/token by `bento login`.
+# Pure Ruby 3 stdlib only — no bundler, no gems.
+
+require "fileutils"
+require "io/console"
+require "json"
+require "net/http"
+require "openssl"
+require "shellwords"
+require "uri"
+
+BASE_URL = ENV.fetch("BENTO_URL", "http://127.0.0.1:4002")
+TOKEN_FILE = File.join(Dir.home, ".config", "bento", "token")
+POLL_INTERVAL = 2
+POLL_MAX_SECONDS = 600
+
+class BentoCliError < StandardError; end
+
+def http
+  uri = URI(BASE_URL)
+  http = Net::HTTP.new(uri.host, uri.port)
+  use_ssl = uri.scheme == "https"
+  http.use_ssl = use_ssl
+  http.verify_mode = OpenSSL::SSL::VERIFY_NONE if use_ssl
+  http
+end
+
+def headers(extra = {})
+  { "User-Agent" => "bento-cli/1.0", "Accept" => "application/json" }.merge(extra)
+end
+
+def bearer_headers(token = nil)
+  token ||= ENV["BENTO_TOKEN"] || File.read(TOKEN_FILE).strip
+  raise BentoCliError, "sem token: rode `bento login` (ou defina BENTO_TOKEN)" unless token && !token.empty?
+
+  headers("Authorization" => "Bearer #{token}")
+end
+
+def json_get(path, hdrs = headers)
+  res = http.get(path, hdrs)
+  raise BentoCliError, "#{res.code} #{res.body}" unless res.is_a?(Net::HTTPSuccess)
+
+  JSON.parse(res.body)
+end
+
+def json_post(path, payload, hdrs = headers)
+  res = http.post(path, JSON.generate(payload), hdrs.merge("Content-Type" => "application/json"))
+  res
+end
+
+def cmd_status(_argv)
+  data = json_get("/v1/chat/status", bearer_headers)
+  data.each { |k, v| puts "#{k}: #{v}" }
+end
+
+def cmd_login(argv)
+  email = argv[0]
+  email ||= begin
+    print "email: "
+    $stdin.gets.to_s.strip
+  end
+  raise BentoCliError, "email obrigatório" if email.empty?
+
+  print "senha: "
+  password = $stdin.noecho(&:gets).to_s.chomp
+  puts
+
+  cookie = login_cookie(email, password)
+  raw = issue_token(cookie)
+  store_token(raw)
+  puts "token salvo em #{TOKEN_FILE}"
+end
+
+def login_cookie(email, password)
+  html = { "User-Agent" => "bento-cli/1.0", "Accept" => "text/html" }
+
+  # 1. GET /users/sign_in to seed the session and read the CSRF token.
+  sign_in_uri = URI.join(BASE_URL, "/users/sign_in")
+  res = http.get(sign_in_uri, html)
+  raise BentoCliError, "GET /users/sign_in #{res.code}" unless res.is_a?(Net::HTTPOK)
+
+  csrf = res.body[/<meta name="csrf-token" content="([^"]+)"/, 1]
+  raise BentoCliError, "não encontrei o csrf-token na página de login" unless csrf
+
+  cookie = res.get_fields("set-cookie")&.map { |c| c.split(";").first }&.join("; ") || ""
+
+  # 2. POST credentials form-encoded; follow the 303 to the authenticated root.
+  post = Net::HTTP::Post.new(sign_in_uri)
+  post["Cookie"] = cookie
+  post["Referer"] = sign_in_uri.to_s
+  post["Accept"] = "text/html"
+  post.set_form_data("authenticity_token" => csrf, "user[email]" => email, "user[password]" => password)
+  res = http.request(post)
+  merge_cookie(cookie, res)
+end
+
+def merge_cookie(cookie, res)
+  new = res.get_fields("set-cookie")&.map { |c| c.split(";").first } || []
+  return cookie if new.empty?
+
+  names = new.map { |c| c.split("=", 2).first }
+  kept = cookie.split("; ").reject { |c| c.empty? || names.include?(c.split("=", 2).first) }
+  (kept + new).join("; ")
+end
+
+def issue_token(cookie)
+  payload = { "scope" => "writer", "name" => "terminal" }
+  res = json_post("/v1/chat/tokens", payload, headers("Cookie" => cookie))
+  unless res.is_a?(Net::HTTPCreated)
+    raise BentoCliError, "POST /v1/chat/tokens #{res.code} #{res.body}"
+  end
+
+  JSON.parse(res.body).fetch("token")
+end
+
+def store_token(raw)
+  FileUtils.mkdir_p(File.dirname(TOKEN_FILE))
+  File.write(TOKEN_FILE, "#{raw}\n", perm: 0o600)
+end
+
+def cmd_tokens(_argv)
+  json_get("/v1/chat/tokens", bearer_headers).each do |t|
+    extra = t["last_used_at"] ? " last_used=#{t["last_used_at"]}" : ""
+    puts "#{t["id"]}  #{t["name"]}  #{t["scope"]}  #{t["active"] ? "active" : "revoked"}#{extra}"
+  end
+end
+
+def cmd_revoke(argv)
+  raise BentoCliError, "uso: bento revoke <id>" if argv.empty?
+
+  res = http.delete("/v1/chat/tokens/#{Shellwords.escape(argv[0])}", bearer_headers)
+  raise BentoCliError, "#{res.code} #{res.body}" unless res.is_a?(Net::HTTPNoContent)
+
+  puts "token revogado"
+end
+
+def cmd_message(argv)
+  token = bearer_headers
+  text = argv.join(" ").strip
+  text = $stdin.read.strip if text.empty? && !$stdin.tty?
+
+  print "bento> " if $stdin.tty?
+  text = $stdin.gets.to_s.strip while text.empty? && $stdin.tty?
+  raise BentoCliError, "mensagem vazia" if text.empty?
+  puts if $stdin.tty? && text
+
+  res = json_post("/v1/chat/completions", { "messages" => [ { "role" => "user", "content" => text } ] }, token)
+  raise BentoCliError, "POST /v1/chat/completions #{res.code} #{res.body}" unless res.is_a?(Net::HTTPSuccess)
+
+  id = JSON.parse(res.body).fetch("id")
+  reply = wait_for_reply(id, token)
+  puts reply
+end
+
+def wait_for_reply(id, token)
+  deadline = Time.now + POLL_MAX_SECONDS
+  loop do
+    messages = json_get("/v1/chat/messages", token)
+    user = messages.find { |m| m["id"] == id }
+    return "erro: #{user["generation_error"]}" if user && user["generation_status"] == "failed"
+
+    reply = messages.find { |m| m["original_message_id"] == id && m["role"] == "assistant" }
+    return reply["content"] if reply
+
+    raise BentoCliError, "timeout aguardando resposta" if Time.now > deadline
+
+    sleep POLL_INTERVAL
+  end
+end
+
+begin
+  argv = ARGV.dup
+  command = argv.shift
+
+  case command
+  when "status" then cmd_status(argv)
+  when "login" then cmd_login(argv)
+  when "tokens" then cmd_tokens(argv)
+  when "revoke" then cmd_revoke(argv)
+  when "--help", "-h", "help"
+    puts File.read(__FILE__).lines.grep(/^#\s{2}/).map { |l| l.sub(/^#\s{2}/, "") }.join
+  else
+    argv.unshift(command) if command && command != "oi"
+    cmd_message(argv)
+  end
+rescue BentoCliError => e
+  warn "bento: #{e.message}"
+  exit 1
+end
