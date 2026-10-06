@@ -10,8 +10,8 @@ RSpec.describe "Token auth", type: :request do
     Tenancy.with_business(business, &block)
   end
 
-  def issue_token(user: owner, scope: "writer", name: "terminal", active: true)
-    token, raw = tenancy { Token.issue!(user: user, scope: scope, name: name) }
+  def issue_token(user: owner, scope: "writer", name: "terminal", active: true, expires_in: Token::DEFAULT_TTL)
+    token, raw = tenancy { Token.issue!(user: user, scope: scope, name: name, expires_in: expires_in) }
     token.update!(active: active) unless active
     [ token, raw ]
   end
@@ -194,6 +194,117 @@ RSpec.describe "Token auth", type: :request do
       delete "/v1/chat/tokens/#{SecureRandom.uuid}", headers: bearer(raw)
 
       expect(response).to have_http_status(:not_found)
+    end
+
+    it "accepts an explicit lifetime and stamps the expiry" do
+      _, raw = issue_token
+
+      post "/v1/chat/tokens",
+           params: { scope: "reader", name: "short", expires_in_days: 7 },
+           headers: bearer(raw),
+           as: :json
+
+      expect(response).to have_http_status(:created)
+      minted = tenancy { Token.find(JSON.parse(response.body)["id"]) }
+      expect(minted.expires_at).to be_within(1.hour).of(7.days.from_now)
+    end
+
+    it "defaults the lifetime when none is requested" do
+      _, raw = issue_token
+
+      post "/v1/chat/tokens", params: { scope: "reader", name: "dflt" }, headers: bearer(raw), as: :json
+
+      expect(response).to have_http_status(:created)
+      minted = tenancy { Token.find(JSON.parse(response.body)["id"]) }
+      expect(minted.expires_at).to be_within(1.hour).of(Token::DEFAULT_TTL.from_now)
+    end
+
+    it "refuses to mint a permanent token from a nonsensical lifetime" do
+      _, raw = issue_token
+
+      [ -5, 0, "forever", "abc" ].each do |bad|
+        post "/v1/chat/tokens",
+             params: { scope: "reader", name: "bad", expires_in_days: bad },
+             headers: bearer(raw),
+             as: :json
+
+        expect(response).to have_http_status(:created)
+        minted = tenancy { Token.find(JSON.parse(response.body)["id"]) }
+        expect(minted.expires_at).to be_within(1.hour).of(Token::DEFAULT_TTL.from_now),
+                                     "expires_in_days=#{bad.inspect} produced #{minted.expires_at.inspect}"
+      end
+    end
+  end
+
+  describe "Token scope enforcement" do
+    it "lets a reader token read" do
+      _, raw = issue_token(scope: "reader")
+
+      get "/v1/chat/status", headers: bearer(raw)
+
+      expect(response).to have_http_status(:ok)
+    end
+
+    it "refuses a write from a reader token with 403" do
+      _, raw = issue_token(scope: "reader")
+      clear_enqueued_jobs
+
+      post "/v1/chat/completions",
+           params: { model: "bento-mvp", messages: [ { role: "user", content: "oi" } ] },
+           headers: bearer(raw),
+           as: :json
+
+      expect(response).to have_http_status(:forbidden)
+      expect(JSON.parse(response.body)["required_scope"]).to eq("writer")
+      expect(enqueued_jobs).to be_empty
+    end
+
+    it "refuses a write from a reader token even with a valid session cookie" do
+      login_as owner, scope: :user
+      _, raw = issue_token(scope: "reader")
+
+      post "/v1/chat/completions",
+           params: { model: "bento-mvp", messages: [ { role: "user", content: "oi" } ] },
+           headers: bearer(raw),
+           as: :json
+
+      expect(response).to have_http_status(:forbidden)
+    end
+
+    it "lets a writer token write" do
+      mock = LmStudio::MockClient.new
+      LmStudio::Registry.register(:lm_studio, mock)
+      _, raw = issue_token(scope: "writer")
+
+      post "/v1/chat/completions",
+           params: { model: "bento-mvp", messages: [ { role: "user", content: "oi" } ] },
+           headers: bearer(raw),
+           as: :json
+
+      expect(response).to have_http_status(:accepted)
+    end
+
+    it "lets an admin token write" do
+      mock = LmStudio::MockClient.new
+      LmStudio::Registry.register(:lm_studio, mock)
+      _, raw = issue_token(scope: "admin")
+
+      post "/v1/chat/completions",
+           params: { model: "bento-mvp", messages: [ { role: "user", content: "oi" } ] },
+           headers: bearer(raw),
+           as: :json
+
+      expect(response).to have_http_status(:accepted)
+    end
+
+    it "does not scope a browser session, which carries no token" do
+      login_as owner, scope: :user
+
+      post "/v1/chat/completions",
+           params: { model: "bento-mvp", messages: [ { role: "user", content: "oi" } ] },
+           as: :json
+
+      expect(response).to have_http_status(:accepted)
     end
   end
 end

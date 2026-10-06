@@ -5,6 +5,16 @@
 class Token < ApplicationRecord
   SCOPES = %w[reader writer admin].freeze
 
+  # Ordered, so a scope can be checked as a floor rather than by string compare.
+  # reader < writer < admin.
+  SCOPE_RANK = SCOPES.each_with_index.to_h.freeze
+
+  # A bearer token with no expiry is a permanent credential: anyone who copies it
+  # out of ~/.config/bento/token holds it until someone remembers to revoke it.
+  # issue! therefore stamps a default expiry; passing expires_in: nil is the only
+  # way to mint a non-expiring token, and it has to be asked for deliberately.
+  DEFAULT_TTL = 90.days
+
   belongs_to :business
   belongs_to :user
 
@@ -15,6 +25,7 @@ class Token < ApplicationRecord
   before_validation :ensure_token_digest
 
   scope :active, -> { where(active: true) }
+  scope :expired, -> { where.not(expires_at: nil).where(arel_table[:expires_at].lteq(Time.current)) }
 
   def self.digest(raw)
     Digest::SHA256.hexdigest(raw.to_s)
@@ -26,9 +37,15 @@ class Token < ApplicationRecord
     find_by(token_digest: digest(raw))
   end
 
-  def self.issue!(user:, scope:, name:)
+  # True when `actual` carries at least the power of `required`.
+  def self.sufficient?(actual, required)
+    (SCOPE_RANK[actual.to_s] || -1) >= (SCOPE_RANK[required.to_s] || 0)
+  end
+
+  def self.issue!(user:, scope:, name:, expires_in: DEFAULT_TTL)
     raw = SecureRandom.hex(32)
     token = new(user: user, scope: scope, name: name, token_digest: digest(raw))
+    token.expires_at = expires_in&.from_now
     token.save!
     [ token, raw ]
   end
