@@ -3,10 +3,34 @@
 # authentication runs before any tenant context exists, so the lookup must be
 # able to see across businesses. The business is still recorded for attribution.
 class Token < ApplicationRecord
-  SCOPES = %w[reader writer admin].freeze
+  # `admin` was here and was removed deliberately.
+  #
+  # It validated and then granted exactly what `writer` grants, which is the
+  # worst state a scope can be in: it looks like a control and is not one. Anyone
+  # could request `scope: "admin"` and hold a token indistinguishable from
+  # writer.
+  #
+  # Gating token management on it would not have helped either way:
+  #
+  #   * Gating only *self-scoped* management crosses no boundary -- you can
+  #     already list, mint and revoke your own tokens, so "admin" would be
+  #     ceremony rather than a privilege boundary.
+  #   * Requiring an existing admin to mint one makes the first admin
+  #     console-only, which breaks `bento revoke`, since `bin/bento` mints a
+  #     writer token at login and has no way to obtain a stronger one.
+  #   * Requiring only writer to mint one makes admin self-service, so every
+  #     session holder self-elevates and the tier gates nothing.
+  #
+  # A genuine privileged tier means *cross-user* token management, which is a
+  # real boundary and worth building -- but not before `tokens` carries a row
+  # level security policy. It has a `business_id` column that nothing enforces,
+  # so a privilege tier on it today would rest on a column rather than on the
+  # database.
+  SCOPES = %w[reader writer].freeze
 
-  # Ordered, so a scope can be checked as a floor rather than by string compare.
-  # reader < writer < admin.
+  # Ordered, so a scope can be checked as a floor rather than by string compare:
+  # reader < writer. An unrecognised scope ranks -1 and is therefore refused,
+  # never defaulted to permissive.
   SCOPE_RANK = SCOPES.each_with_index.to_h.freeze
 
   # A bearer token with no expiry is a permanent credential: anyone who copies it
