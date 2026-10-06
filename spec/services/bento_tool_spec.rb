@@ -364,11 +364,21 @@ RSpec.describe BentoTool do
     # music_play and music_stop are WRITERS, deliberately and for a reason:
     # music_list only reads, but starting and stopping playback changes
     # something in the room. A read-only session (a guest, a CasaBento tenant)
-    # must not be able to start sound in Pedro's house. So the exhaustive
-    # classification is now three writers, not two.
+    # must not be able to start sound in Pedro's house.
+    #
+    # proposal_file is a writer on the same logic, and against the author's own
+    # stated intent that filing a proposal "changes nothing live" -- it does not,
+    # but it does mkdir_p and write a file, and READ_ONLY_TOOLS is a binary
+    # allowlist with no way to say "a write that does not matter". Failing closed
+    # is the whole point of it, so both proposal tools stay writers until someone
+    # decides a stranger may write to bento_proposals/. proposal_list only reads,
+    # and is listed as a writer for the same fail-closed reason rather than because
+    # it writes anything.
     it "classifies every tool exactly once" do
       unclassified = described_class::TOOLS.keys - described_class::READ_ONLY_TOOLS
-      expect(unclassified).to eq(%w[music_play music_stop memory_add consequence_write])
+      expect(unclassified).to eq(
+        %w[music_play music_stop memory_add consequence_write proposal_file proposal_list]
+      )
     end
 
     it "refuses a tool that does not exist yet" do

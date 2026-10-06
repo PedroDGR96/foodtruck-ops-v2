@@ -93,7 +93,20 @@ class BentoTool
       description: "compromete-te por escrito ANTES de falares: o que vais dizer, o que " \
                    "prevês que ele sinta, e que forma tem. escreve antes de responder, não depois",
       handler: ->(args) { run_consequence_write(args) }
-    }
+    },
+    # Propostas de melhoria: o único "write" que a Bento pode fazer sem mexer em
+    # código nem memória — regista título/problema/mudança/evidência em
+    # bento_proposals/ e pára aí. O resto do ciclo (isolamento, portão, revisão,
+    # porta humana) corre fora deste handler, à mão.
+    #
+    # Não entra em READ_ONLY_TOOLS, e isso é deliberado mesmo que o comentário do
+    # outro lado diga o contrário: propor é escrever em disco, e a allowlist falha
+    # fechada. Registar um pedido não é o mesmo que não alterar nada.
+    "proposal_file" => { args: '"title":"...","problem":"...","change":"<diff ou spec>","evidence":"..."',
+                         description: "regista uma proposta de melhoria (só proposta, nunca mexe no código)",
+                         handler: ->(args) { run_proposal_file(args) } },
+    "proposal_list" => { args: nil, description: "lista as propostas de melhoria pendentes e o seu estado",
+                         handler: ->(args) { run_proposal_list(args) } }
     }.freeze
 
   # Which tools a read-only session may still use.
@@ -434,6 +447,32 @@ class BentoTool
     )
 
     "compromisso registado (por verificar). responde agora — e depois pergunta-te se acertaste."
+  end
+
+  # Registers a proposal and stops there. Writes title/problem/change/evidence
+  # under bento_proposals/ and touches nothing live: isolation, the gate, review
+  # and the human door all run outside this handler, by hand.
+  #
+  # Raises on a refused proposal rather than returning a string, so a malformed
+  # one is never filed half-formed. BentoTool.execute turns that into a named
+  # failure she can see and own.
+  def self.run_proposal_file(args)
+    change_text = args["change"].to_s
+    type = change_text.match?(/\A\s*diff\s+--git|---\s+\S/) ? "diff" : "spec"
+    filed = BentoProposal.file(
+      title: args["title"].to_s, problem: args["problem"].to_s,
+      change: { type: type, text: change_text }, evidence: args["evidence"].to_s
+    )
+    filed[:created] ? "proposta registada: #{filed[:slug]} (estado: proposta)" : "proposta já existia: #{filed[:slug]}"
+  rescue ArgumentError => e
+    raise "proposta recusada: #{e.message}"
+  end
+
+  def self.run_proposal_list(_args)
+    rows = BentoProposal.list
+    return "sem propostas registadas" if rows.empty?
+
+    rows.map { |row| "· #{row["slug"]} — #{row["title"]} (#{row["state"]})" }.join("\n")
   end
 
   def self.resolve_safe(relative)
