@@ -74,15 +74,15 @@ RLS, so use an RLS-covered table (e.g. `orders`) for these checks:
 
 ```sh
 # no GUC  -> hard error (never a silent empty read)
-docker compose exec db psql -U app -d foodtruck_ops_development -c \
+docker compose exec db psql -U app -d bentolocal_ops_development -c \
   "SELECT COUNT(*) FROM orders;"
 
 # wrong GUC -> zero rows
-docker compose exec db psql -U app -d foodtruck_ops_development -c \
+docker compose exec db psql -U app -d bentolocal_ops_development -c \
   "SET app.business_id='00000000-0000-0000-0000-000000000000'; SELECT COUNT(*) FROM orders;"
 
 # right GUC -> own rows only
-docker compose exec db psql -U app -d foodtruck_ops_development -c \
+docker compose exec db psql -U app -d bentolocal_ops_development -c \
   "SET app.business_id='<business-uuid>'; SELECT COUNT(*) FROM orders;"
 ```
 
@@ -119,11 +119,11 @@ MenuQuery.call(business: Current.business, query: params[:q])
 
 ## Testing & data
 
-- Test database: `foodtruck_ops_test` (same schema). `bin/ci` prepares it as
+- Test database: `bentolocal_ops_test` (same schema). `bin/ci` prepares it as
   the migration-owner then runs the suite as `app`.
 - FactoryBot factories live in `spec/factories/`.
-- `db/seeds.rb` (idempotent) creates the `FoodTruck Ops` business and
-  owner/cashier/kitchen users; run it via `bin/db-prepare`.
+- `db/seeds.rb` (idempotent) creates the `Bento Local` business and its single
+  owner user; run it via `bin/db-prepare`.
 
 ## CLI & tasks
 

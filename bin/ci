@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-TEST_DB=foodtruck_ops_test_t13
+TEST_DB=bentolocal_ops_test_t13
 
 docker compose up -d --build db redis
 docker compose run --rm --no-deps -e DATABASE_URL=postgresql://app_owner:app_owner@db:5432/${TEST_DB} test bin/db-prepare

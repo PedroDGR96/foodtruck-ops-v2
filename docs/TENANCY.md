@@ -145,15 +145,15 @@ As the `app` role from the `db` container:
 
 ```sh
 # no GUC -> hard error (RLS "does not exist" / no permission), never a silent empty read
-docker compose exec db psql -U app -d foodtruck_ops_development -c \
+docker compose exec db psql -U app -d bentolocal_ops_development -c \
   "SELECT COUNT(*) FROM orders;"
 
 # wrong GUC -> zero rows
-docker compose exec db psql -U app -d foodtruck_ops_development -c \
+docker compose exec db psql -U app -d bentolocal_ops_development -c \
   "SET app.business_id='00000000-0000-0000-0000-000000000000'; SELECT COUNT(*) FROM orders;"
 
 # right GUC -> own rows only
-docker compose exec db psql -U app -d foodtruck_ops_development -c \
+docker compose exec db psql -U app -d bentolocal_ops_development -c \
   "SET app.business_id='<business-uuid>'; SELECT COUNT(*) FROM orders;"
 ```
 

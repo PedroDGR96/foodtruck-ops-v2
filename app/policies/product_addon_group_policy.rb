@@ -1,2 +1,0 @@
-class ProductAddonGroupPolicy < MenuRecordPolicy
-end
