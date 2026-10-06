@@ -1,0 +1,20 @@
+[Unit]
+Description=Bento live backup (verified: pg_dump as app_owner + restore check)
+Documentation=file:///home/pedrp/Desktop/bentolocal-ops/docs/DEPLOYMENT.md
+After=bentolocal-ops.service
+Requires=bentolocal-ops.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/pedrp/Desktop/bentolocal-ops
+ExecStart=/home/pedrp/Desktop/bentolocal-ops/bin/bento-backup
+# A backup that competes with the nightly compaction and memory sync for CPU and
+# disk I/O is a backup that gets slow, then skipped. Keep it cheap and out of the
+# way of everything that actually serves Bento.
+Nice=10
+IOSchedulingClass=idle
+# Give it room, but bound it: a hung pg_dump must not sit there forever.
+TimeoutStartSec=1800
+
+[Install]
+WantedBy=default.target
