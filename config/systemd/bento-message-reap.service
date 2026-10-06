@@ -1,39 +1,52 @@
 [Unit]
 Description=Conclude Bento messages stranded in queued/running
-Documentation=file://%h/bentolocal-ops/docs/DEPLOYMENT.md
-After=network.target
+
+# Ordered after the stack that actually brings the containers up. The timer can
+# fire before bentolocal-ops.service has finished `compose up -d`, and a reap with
+# no app container has nothing to run against.
+#
+# This replaces the older `After=docker.service`, which was a no-op: docker.service
+# is a SYSTEM unit and the --user manager cannot see it. bentolocal-ops.service
+# already waits for the daemon itself.
+After=bentolocal-ops.service
+Requires=bentolocal-ops.service
 
 [Service]
 Type=oneshot
-WorkingDirectory=%h/bentolocal-ops
+WorkingDirectory=%h/Desktop/bentolocal-ops
 
+# `web`, not `worker`. If the worker is down -- one of the precise failures this
+# reaper exists to cover -- `exec worker` fails and no sweep happens, while `web`
+# and the db container are still up. A failsafe must not depend on the thing it
+# is a failsafe for.
+#
+# `--profile dev` because that is the profile this box runs Bento under.
+# `-T` because a systemd unit has no TTY. The service is named rather than the
+# container ID so the unit survives `docker compose up --force-recreate`.
+# /usr/bin/docker absolute because user units get a minimal PATH.
+#
 # NO age argument, deliberately. `bento:messages:reap` defaults to
 # BentoStuckMessageReaper::STUCK_AFTER (40 minutes), and the reason string it
 # writes into generation_error interpolates that same constant. Passing
-# `reap[N]` here would reap on one threshold while telling Pedro the message
-# died after a different one -- a lie stored on the row he reads.
+# `reap[7200]` marks rows failed after two hours while the row tells Pedro they
+# died after 40 minutes -- a lie stored on the thing he reads, and the reason
+# stranded messages then stay invisible five times longer than the validated
+# threshold. Do not add an argument here.
 #
-# 40 minutes is also the validated value, not a round number: it clears the
-# worst observed generation (550s with tool rounds), the 300s client read
-# timeout, and Sidekiq's backoff across 4 retries. Do not shorten it here.
-#
-# Runs inside the `web` container because that is where the app and DATABASE_URL
-# live; this box runs Bento from the dev-profile stack, so this is the database
-# Bento actually uses. A real `prod`-profile deployment needs its own unit
-# pointed at the production compose environment.
-#
-# `-T` because a systemd unit has no TTY. `web` is named rather than the
-# container ID so the unit survives `docker compose up --force-recreate`.
+# 40 minutes is not a round number: it clears the worst observed generation (550s
+# with tool rounds), the 300s client read timeout, and Sidekiq's backoff across
+# 4 retries.
 ExecStart=/usr/bin/docker compose --profile dev exec -T web bin/rails bento:messages:reap
 
-# The sweep is bounded (MAX_ROWS = 200 per tenant) but walks every business. Cap
+# The sweep is bounded per tenant (MAX_ROWS = 200) but walks every business. Cap
 # it so a wedged run cannot overlap the next tick and leave two reapers racing.
 TimeoutStartSec=300
 
-# systemd's append: does NOT create the parent directory.
-#   mkdir -p ~/.local/state/bento-reaper
-StandardOutput=append:%h/.local/state/bento-reaper/reaper.log
-StandardError=append:%h/.local/state/bento-reaper/reaper.log
+# Output goes to the journal rather than a file. An earlier draft used
+# `append:%h/.local/state/bento-reaper/reaper.log`, which cannot work: systemd's
+# append: does not create the parent directory, so the unit fails at exec on any
+# host where nobody has pre-created it -- a safety net that fails silently closed.
+#   journalctl --user -u bento-message-reap.service
 
-[Install]
-WantedBy=default.target
+# No [Install] here: the TIMER is what gets enabled. A service section on a
+# timer-activated oneshot is noise.
