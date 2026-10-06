@@ -187,10 +187,22 @@ class BentoChatController < ApplicationController
       # replied, not when it is rendered, so a 502 cannot silently eat it.
       notice = BentoNotice.pending? ? "===== AVISO =====\n#{BentoNotice.peek}" : nil
 
+      # What is playing, if anything. Same shape as the clock and the notice: a
+      # per-request fact at the END, outside the cached prefix, because music she
+      # does not know about is music she cannot react to.
+      #
+      # Gated on the house for the same reason BentoStatus withholds its probe
+      # chain from a stranger: one mpv daemon serves every tenant on the box, so
+      # what is playing is host state, not tenant state. Telling a stranger what
+      # is playing in the owner's house is a cross-tenant leak, and the music
+      # tools themselves are already refused to a non-owner by authorize_music!.
+      music_line = music_status_line
+
       status_line = [ BentoSystemBlock::RUNTIME_SEPARATOR + BentoStatus.line,
                      BentoWorld.clock,
                      recall_block,
-                     notice ].compact.join("\n").presence
+                     notice,
+                     music_line ].compact.join("\n").presence
 
     if testing_profile?
       system_block = BentoTestingSystem.build
@@ -435,6 +447,27 @@ class BentoChatController < ApplicationController
   end
 
   private
+
+    # What is playing, if anything, as a trailing-block line -- or nil.
+    #
+    # BentoProfile.bento? is the predicate BentoStatus#own_house? and
+    # BentoWorld#own_house? both delegate to. Identity, not permission: a writable
+    # stranger is still a stranger, and one mpv daemon serves every tenant here, so
+    # the answer is host state and a stranger must not receive it.
+    def music_status_line
+      return nil unless BentoProfile.bento?(Current.business_id)
+
+      track = BentoTool::MusicPlayer.new.now_playing
+      # now_playing answers "" for a running player whose path is absent
+      # (File.basename(nil.to_s, ".*")), so blank means "nothing to report" rather
+      # than an empty music line sitting in her context forever.
+      "===== MÚSICA =====\ntocando agora: #{track}" if track.present?
+    rescue StandardError
+      # This is on the request path, where MusicPlayer::TIMEOUT is 4s and #health is
+      # an uncached round trip, so an absent daemon can cost real time. It must never
+      # cost her the turn, nor the clock, notice and recall beside this line.
+      nil
+    end
 
   # Resolve the optional image_id into a tenant-scoped image BentoFile within
   # the vision size cap. Renders the error response (404/413) and returns nil
