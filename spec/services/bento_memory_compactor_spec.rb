@@ -12,7 +12,10 @@ RSpec.describe BentoMemoryCompactor do
   after { LmStudio::Registry.reset! }
 
   it "archives and prunes each eligible month transactionally" do
-    old = 400.days.ago
+    # Pinned mid-month, not `400.days.ago`: the reply below sits one hour later,
+    # so a relative base that lands near midnight on a month's last day puts the
+    # pair in two months and turns `archived: 1` into 2 for part of every day.
+    old = Time.utc(2025, 8, 3, 12, 0, 0)
     message = nil
     Tenancy.with_business(business) do
       message = create(:bento_message, business: business, role: "user", content: "fato antigo", created_at: old)
