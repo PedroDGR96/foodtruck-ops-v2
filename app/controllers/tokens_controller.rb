@@ -22,7 +22,7 @@ class TokensController < ApplicationController
 
     scope = params[:scope].to_s.presence || "writer"
     name = params[:name].to_s.presence || "terminal"
-    token, raw = Token.issue!(user: current_user, scope: scope, name: name)
+    token, raw = Token.issue!(user: current_user, scope: scope, name: name, expires_in: requested_ttl)
 
     render json: token_json(token).merge("token" => raw), status: :created
   rescue ActiveRecord::RecordInvalid => e
@@ -41,6 +41,18 @@ class TokensController < ApplicationController
   end
 
   private
+
+  # `expires_in_days` is the knob. Anything that is not a positive integer --
+  # absent, unparseable, zero, negative -- falls back to the model's DEFAULT_TTL
+  # rather than to "no expiry". That is deliberate: there must be no way to ask
+  # this endpoint for a permanent credential. Only calling Token.issue! with an
+  # explicit expires_in: nil can mint one, and that is code, not user input.
+  def requested_ttl
+    parsed = params[:expires_in_days].present? ? Integer(params[:expires_in_days].to_s, exception: false) : nil
+    return Token::DEFAULT_TTL if parsed.nil? || parsed <= 0
+
+    parsed.days
+  end
 
   def token_json(token)
     {

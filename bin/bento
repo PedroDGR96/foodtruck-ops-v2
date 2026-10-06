@@ -18,6 +18,7 @@ require "fileutils"
 require "io/console"
 require "json"
 require "net/http"
+require "time"
 require "openssl"
 require "shellwords"
 require "uri"
@@ -79,9 +80,16 @@ def cmd_login(argv)
   puts
 
   cookie = login_cookie(email, password)
-  raw = issue_token(cookie)
-  store_token(raw)
+  issued = issue_token(cookie)
+  store_token(issued.fetch("token"))
   puts "token salvo em #{TOKEN_FILE}"
+  # Tokens now carry a real expiry, so the terminal will stop working on the day
+  # it lapses. Saying so at login is the difference between a re-login and an
+  # afternoon spent wondering whether the token or the server broke.
+  if (expires_at = issued["expires_at"])
+    days = ((Time.parse(expires_at) - Time.now) / 86_400).floor
+    puts "expira em #{days} dias (#{expires_at}) --rode `bento login` de novo antes disso"
+  end
 end
 
 def login_cookie(email, password)
@@ -123,7 +131,7 @@ def issue_token(cookie)
     raise BentoCliError, "POST /v1/chat/tokens #{res.code} #{res.body}"
   end
 
-  JSON.parse(res.body).fetch("token")
+  JSON.parse(res.body)
 end
 
 def store_token(raw)

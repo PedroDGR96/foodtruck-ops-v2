@@ -6,12 +6,21 @@ class TokenAuthMiddleware
   end
 
   def call(env)
-    token = bearer_token(env)
-    return @app.call(env) unless token
+    raw = bearer_token(env)
+    return @app.call(env) unless raw
 
-    user = authenticate(token)
-    return unauthorized unless user
+    token = authenticate(raw)
+    return unauthorized unless token
 
+    user = User.unscoped.find_by(id: token.user_id)
+    return unauthorized unless user&.active_for_authentication?
+
+    token.touch_last_used!
+
+    # Hand the credential forward, not just the identity. Session auth has no
+    # scope to enforce; a bearer does, and without this the scope on the token
+    # is unreadable by anything downstream.
+    env["bento.token"] = token
     env["warden"].set_user(user, scope: :user, store: false, run_callbacks: false)
     @app.call(env)
   end
@@ -25,13 +34,13 @@ class TokenAuthMiddleware
     header.delete_prefix("#{AUTH_SCHEME} ").strip.presence
   end
 
+  # Returns the Token record, not the user: the caller needs the credential
+  # itself so the token's own scope can be enforced downstream.
   def authenticate(raw)
     token = Token.authenticate(raw)
-    return unless token&.active? && !token.expired?
+    return nil unless token&.active? && !token.expired?
 
-    token.touch_last_used!
-    user = User.unscoped.find_by(id: token.user_id)
-    user.presence&.active_for_authentication? ? user : nil
+    token
   end
 
   def unauthorized
