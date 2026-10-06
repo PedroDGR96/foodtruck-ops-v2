@@ -111,3 +111,70 @@ RSpec.describe "Bento memory rake tasks" do
     expect(statuses).to contain_exactly("failed", "failed", "queued")
   end
 end
+
+# ---------------------------------------------------------------------------
+# `bento:storage:sweep` lives in this file rather than its own spec on purpose.
+#
+# `load Rails.root.join("lib/tasks/bento.rake")` at the top of THIS file is what
+# pulls the rake file into SimpleCov's tracked set, and `Rake::Task` bodies
+# APPEND on redefinition -- so a second spec file that loaded the same rake file
+# would run every task body twice per suite and produce duplicate output. One
+# loader, one place to add coverage.
+#
+# This block exists because adding the sweep task in 307e3af dropped
+# `lib/tasks/bento.rake` to 88.33% against the `minimum_per_file 95` gate and
+# turned CI red. Per-file coverage is not optional here: AGENTS.md forbids
+# silencing it by editing `.simplecov`/`spec_helper.rb`, so the file gets covered.
+# ---------------------------------------------------------------------------
+describe "bento:storage:sweep" do
+  def sweep_result(applied:)
+    BentoStorageSweep::Result.new(
+      byte_orphans: 3, row_orphans: 0, row_orphans_remaining: 0, bytes_freed: 4096, applied: applied
+    )
+  end
+
+  before do
+    allow(ENV).to receive(:fetch).and_call_original
+    Rake::Task["bento:storage:sweep"].reenable
+  end
+
+  it "is a dry run by default and says so" do
+    expect(ENV).to receive(:fetch).with("APPLY", "0").and_return("0")
+    expect(BentoStorageSweep).to receive(:call).with(dry_run: true).and_return(sweep_result(applied: false))
+
+    expect { Rake::Task["bento:storage:sweep"].invoke }.
+      to output(/dry run.*3 orphaned file.*nothing was deleted.*APPLY=1/m).to_stdout
+  end
+
+  it "deletes when APPLY is set" do
+    expect(ENV).to receive(:fetch).with("APPLY", "0").and_return("1")
+    expect(BentoStorageSweep).to receive(:call).with(dry_run: false).and_return(sweep_result(applied: true))
+
+    expect { Rake::Task["bento:storage:sweep"].invoke }.
+      to output(/applied: 3 orphaned file/).to_stdout
+  end
+
+  # Separate example on purpose. `Rake::Task#invoke` is ONCE-only, so asserting a
+  # positive and a negative against one `invoke` would prove nothing -- the second
+  # call returns silently without running the body, and a `not_to output` there
+  # passes against output that was never produced. The `before` hook re-enables,
+  # so this task really does run again.
+  it "omits the dry-run advice once it has actually run destructively" do
+    allow(ENV).to receive(:fetch).with("APPLY", "0").and_return("1")
+    allow(BentoStorageSweep).to receive(:call).and_return(sweep_result(applied: true))
+
+    expect { Rake::Task["bento:storage:sweep"].invoke }.
+      to output(a_string_matching(/bento:storage:sweep applied/)).to_stdout
+    expect { Rake::Task["bento:storage:sweep"].reenable; Rake::Task["bento:storage:sweep"].invoke }.
+      not_to output(/nothing was deleted/).to_stdout
+  end
+
+  it "exits non-zero when the sweep refuses, so a timer notices" do
+    allow(BentoStorageSweep).to receive(:call).
+      and_raise(BentoStorageSweep::RefusedError, "refusing to sweep in production: test environment only")
+
+    expect { Rake::Task["bento:storage:sweep"].invoke }.
+      to output(/bento:storage:sweep refused: refusing to sweep in production/).to_stderr.
+      and raise_error(SystemExit) { |e| expect(e.status).to eq(1) }
+  end
+end
