@@ -74,6 +74,25 @@ namespace :bento do
     puts "bento:purge_orphans done"
   end
 
+  namespace :storage do
+    desc "Reclaim ActiveStorage bytes/rows leaked by transactional fixtures: rails 'bento:storage:sweep' (APPLY=1 to delete)"
+    task sweep: :environment do
+      # Dry run unless APPLY is set. This deletes files from the working tree, so
+      # the safe answer has to be the one you get by default.
+      apply = ActiveModel::Type::Boolean.new.cast(ENV.fetch("APPLY", "0"))
+      result = BentoStorageSweep.call(dry_run: !apply)
+      puts "bento:storage:sweep #{result.summary}"
+      unless apply
+        puts "bento:storage:sweep nothing was deleted; re-run with APPLY=1 to reclaim it"
+      end
+    rescue BentoStorageSweep::RefusedError => e
+      # Non-zero exit so a timer or CI step notices the refusal instead of
+      # treating it as a successful no-op.
+      warn "bento:storage:sweep refused: #{e.message}"
+      exit 1
+    end
+  end
+
   namespace :messages do
     desc "Conclude queued/running messages that will never be answered: rails 'bento:messages:reap[age_seconds]'"
     task :reap, [ :age_seconds ] => :environment do |_task, args|
