@@ -13,10 +13,45 @@ RSpec.describe BentoOrphanBlobPurgeJob, type: :job do
     old = travel_to(2.days.ago) { upload_blob(StringIO.new("old")) }
     recent = travel_to(1.hour.ago) { upload_blob(StringIO.new("recent")) }
 
-    described_class.perform_now
+    # Pin the SELECTION, not the expectation.
+    #
+    # candidate_ids takes the oldest MAX_PURGES unattached blobs older than the
+    # cutoff, across the whole table. On a shared test DB holding thousands of
+    # orphans, this example's fixture ranks outside that window, is never examined,
+    # and the assertion fails on global state it does not own -- which is exactly
+    # what happened: 3041 orphans on 2026-10-05, 354 on the same afternoon, and the
+    # example passing or failing purely on which side of MAX_PURGES the count fell.
+    #
+    # Handing perform exactly these two ids keeps the example hermetic while still
+    # exercising the real purge path. "Keeps recent ones" is not weakened by this:
+    # purge_candidate re-checks blob.created_at <= hours.hours.ago itself, so the
+    # recent blob is refused by the job's own age guard rather than by the query.
+    job = described_class.new
+    allow(job).to receive(:candidate_ids).and_return([ old.id, recent.id ])
+
+    job.perform_now
 
     expect(ActiveStorage::Blob.where(id: old.id).exists?).to be(false)
     expect(ActiveStorage::Blob.where(id: recent.id).exists?).to be(true)
+  end
+
+  it "bounds the sweep and considers the oldest orphans first" do
+    # The bound is a safety property, not a tuning knob: an unbounded sweep walks
+    # the entire blobs table inside a tenant transaction. Asserted literally so
+    # that raising it to make a test pass is a visible, deliberate change.
+    expect(described_class::MAX_PURGES).to eq(500)
+
+    # Window shrunk so the ordering is checkable without creating 500 rows. The
+    # fixtures are dated far enough back to be the oldest in the table, which is
+    # the only assumption this example still makes about global state.
+    stub_const("#{described_class}::MAX_PURGES", 2)
+    oldest = travel_to(400.days.ago) { upload_blob(StringIO.new("oldest")) }
+    middle = travel_to(300.days.ago) { upload_blob(StringIO.new("middle")) }
+    travel_to(200.days.ago) { upload_blob(StringIO.new("newest")) }
+
+    ids = described_class.new.send(:candidate_ids, 24)
+
+    expect(ids).to eq([ oldest.id, middle.id ])
   end
 
   it "never touches blobs that back a BentoFile" do
