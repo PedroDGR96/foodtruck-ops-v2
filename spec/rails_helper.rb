@@ -45,6 +45,32 @@ RSpec.configure do |config|
   # instead of true.
   config.use_transactional_fixtures = true
 
+  # ActiveStorage is NOT contained by `use_transactional_fixtures`. An attachment
+  # writes to two places and the fixture transaction only reaches one of them: the
+  # blob row rolls back, but the disk file under tmp/storage (the `:test` service)
+  # survives every rollback. Measured 2026-10-06: some ActiveStorage writes escape
+  # the fixture transaction entirely -- running the whole spec files grew
+  # `active_storage_blobs` from 357 to 372 across a day of runs (order-dependent:
+  # a single-example run leaks nothing), while tmp/storage held 164 orphaned files.
+  # Fighting that per-example means fighting Rails internals; containing it at the
+  # suite boundary is cheap and complete. Every run ends on a clean slate. This is
+  # test-only by construction (`rails_helper` aborts in production) and by guard:
+  # it only ever deletes inside tmp/storage, and only ever truncates the three
+  # ActiveStorage tables, which are referenced by no foreign key outside the set
+  # (`bento_files` attaches through the polymorphic `active_storage_attachments`).
+  config.after(:suite) do
+    storage_root = ActiveStorage::Blob.service.root.to_s
+    if File.expand_path(storage_root).start_with?(File.expand_path(Rails.root.join('tmp')).to_s)
+      FileUtils.rm_rf(storage_root)
+      FileUtils.mkdir_p(storage_root)
+    end
+    ActiveRecord::Base.connection.execute(
+      "DELETE FROM active_storage_variant_records; " \
+      "DELETE FROM active_storage_attachments; " \
+      "DELETE FROM active_storage_blobs"
+    )
+  end
+
   # You can uncomment this line to turn off ActiveRecord support entirely.
   # config.use_active_record = false
 
