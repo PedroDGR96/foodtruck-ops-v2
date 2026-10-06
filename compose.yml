@@ -154,6 +154,15 @@ services:
       target: production
     profiles: ["prod"]
     environment:
+      # Merge base-env, not the *rails anchor. Every other Rails service gets
+      # ACTIVE_RECORD_ENCRYPTION_KEY_BASE from here, and this one did not -- it was
+      # the only Rails service whose environment block had no `<<: [*base-env]`.
+      # The consequence is invisible until it matters: with the key absent,
+      # secret_key_base is auto-generated per boot, so every ActiveRecord::Encryption
+      # ciphertext (integration_settings.credentials) becomes undecryptable after a
+      # restart. It must be the SAME value dev/test use, or rows written by one
+      # environment cannot be read by the other.
+      <<: [*base-env]
       DATABASE_URL: ${DATABASE_URL}
       REDIS_URL: ${REDIS_URL}
       RAILS_MASTER_KEY: ${RAILS_MASTER_KEY}
