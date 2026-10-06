@@ -19,6 +19,7 @@ require "action_cable/engine"
 Bundler.require(*Rails.groups)
 
 require_relative "../app/middleware/tenant_middleware"
+require_relative "../app/middleware/token_auth_middleware"
 require_relative "../app/middleware/request_body_limiter"
 
 module App
@@ -55,7 +56,8 @@ module App
     # `::uuid` and raises `invalid input syntax for type uuid: ""`. We never
     # touch records when a blob file is touched, so skip that preload.
     config.active_storage.touch_attachment_records = false
-    config.middleware.insert_after Warden::Manager, TenantMiddleware
+    config.middleware.insert_after Warden::Manager, TokenAuthMiddleware
+    config.middleware.insert_after TokenAuthMiddleware, TenantMiddleware
     config.middleware.insert 0, RequestBodyLimiter,
                             limit: -> { BentoFile::LIMIT_BYTES },
                             limits: {
