@@ -483,8 +483,19 @@ def main():
             that patience we hand back a perfectly good answer to nobody, and
             Bento's turn ends in silence with nothing in the log to explain it.
             So the moment a client leaves early, say how long it stayed.
+
+            Only for a forwarded request. `_started` is set in forward(), and the
+            /health path in do_GET calls send_buffered without ever setting it.
+            There is no wait to report and no budget such a caller could have
+            exceeded, so counting it would blame the engine for a probe that
+            simply disconnected -- and the whole value of this line is that the
+            number is true.
             """
-            waited = time.monotonic() - getattr(self, "_started", time.monotonic())
+            started = getattr(self, "_started", None)
+            if started is None:
+                return
+
+            waited = time.monotonic() - started
             STATS["client_gave_up"] += 1
             STATS["last_client_gave_up"] = round(waited, 1)
             self.log_message(
