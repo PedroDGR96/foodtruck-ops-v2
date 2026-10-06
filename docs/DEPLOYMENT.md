@@ -111,6 +111,64 @@ The Rails server handles `SIGTERM` and drains in-flight requests before
 exiting. Stop with `docker compose --profile prod stop production`; `down`
 removes the container.
 
+## Host services (outside the container)
+
+Two pieces of Bento's runtime are **not** in the image and are **not** started by
+compose. Deploying the app without them leaves Bento able to go silent with no
+explanation:
+
+| Unit | Purpose | Without it |
+|------|---------|-----------|
+| `config/systemd/bento-whisper.service` | speech-to-text daemon on `127.0.0.1:8091` | voice input stops working |
+| `config/systemd/bento-message-reap.{service,timer}` | concludes messages stranded in `queued`/`running` | a lost job leaves the console polling forever for a reply that can never arrive |
+
+The reaper is the important one. `BentoPromptJob.mark_exhausted` is the only other
+path that writes `failed`, and it fires from Sidekiq's server middleware — so if the
+worker dies, or the job is lost from the queue, nothing concludes the row. That is
+the 2026-10-01 blackout: seven messages sat at `queued` with no reply, and the
+database never lost them. The reaper never re-enqueues (the payload is not
+persisted, so it cannot be reconstructed) and never fabricates a reply; it marks
+the row honestly so the console can say something true.
+
+### Install
+
+```bash
+mkdir -p ~/.local/state/bento-reaper          # systemd append: does not create it
+cp config/systemd/bento-message-reap.{service,timer} ~/.config/systemd/user/
+cp config/systemd/bento-whisper.service        ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now bento-message-reap.timer
+systemctl --user enable --now bento-whisper.service
+```
+
+These are **user** units, so they only fire without an active login session while
+lingering is enabled — check with `loginctl show-user "$USER" -p Linger`. If that
+says `Linger=no`, either enable it (`loginctl enable-linger "$USER"`) or install
+them as system units in `/etc/systemd/system` instead. A reaper that silently stops
+is the exact failure it exists to prevent.
+
+### Verify
+
+```bash
+systemctl --user list-timers bento-message-reap.timer   # next elapse, last run
+systemctl --user start bento-message-reap.service       # run one sweep now
+tail -n 20 ~/.local/state/bento-reaper/reaper.log       # "bento:messages:reap reaped=N"
+```
+
+The sweep runs `bento:messages:reap` **without** an age argument, so it reaps on
+`BentoStuckMessageReaper::STUCK_AFTER` (40 minutes). That is deliberate: the reason
+string written into `generation_error` interpolates the same constant, so passing
+`reap[N]` would mark rows failed after N seconds while telling Pedro they died after
+40 minutes. 40 minutes is also the validated threshold — it clears the worst observed
+generation (550s with tool rounds), the 300s client read timeout, and Sidekiq's
+backoff across 4 retries.
+
+The unit as written targets the **dev-profile** stack, which is where Bento actually
+runs on the operator's box. A `prod`-profile deployment needs its own unit pointed at
+the production compose environment. `BentoStuckMessageSweepJob` is the equivalent
+Sidekiq path and is deliberately left unwired: the guarantee already holds, and a
+second trigger invites double-reaping.
+
 ## Common issues
 
 **`/up` fails with `500`** — the app cannot reach the database or the schema
