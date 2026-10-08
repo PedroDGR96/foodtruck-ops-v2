@@ -8,7 +8,7 @@ RSpec.describe LmStudio::Base do
 
     it "defines the engine defaults" do
       expect(LmStudio::DEFAULT_URL).to eq("http://host.docker.internal:8000")
-      expect(LmStudio::DEFAULT_MODEL).to eq("qwen3.8-27b-uncensored-hauhaucs-aggressive-mtp")
+      expect(LmStudio::DEFAULT_MODEL).to eq("qwen3.8-27b-orcarouter-gsq-rco-uncensored")
         # 900s was generous enough never to cut a long answer and long enough to
         # hide a hung server: with worker concurrency 2, two stuck generations held
         # every slot for a quarter of each. Raised to 300 when the token ceiling
