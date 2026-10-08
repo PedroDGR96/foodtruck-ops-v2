@@ -243,7 +243,7 @@ class BentoChatController < ApplicationController
 
     payload = LmStudio::RequestBuilder.build(
       {
-        model: image ? LmStudio::DEFAULT_MODEL : (params[:model].presence || "bento-mvp"),
+        model: image ? ENV.fetch("BENTO_ENGINE_MODEL", LmStudio::DEFAULT_MODEL) : (params[:model].presence || "bento-mvp"),
         messages: history + [ { "role" => "user", "content" => engine_input(image, text) } ],
         max_tokens: max_tokens_param,
         temperature: params[:temperature]

@@ -86,7 +86,7 @@ RSpec.describe "BentoChat", type: :request do
         create(:bento_message, business: business, role: "assistant",
                                content: "hoje tem 3 pendências\ne depois o jantar",
                                reasoning_content: "recuperando agenda ativa",
-                               model: "qwen3.8-27b-uncensored-hauhaucs-aggressive-mtp")
+                               model: "qwen3.8-27b-orcarouter-gsq-rco-uncensored")
         create(:bento_message, business: business, role: "system", content: "bloco injetado")
       end
       login_as owner, scope: :user
@@ -499,7 +499,7 @@ RSpec.describe "BentoChat", type: :request do
       expect(response).to have_http_status(:accepted)
       expect(Current).to have_received(:chat_mode=).with("smart")
       run_prompt_job!
-      expect(primary.last_payload[:model]).to eq("qwen3.8-27b-uncensored-hauhaucs-aggressive-mtp")
+      expect(primary.last_payload[:model]).to eq("qwen3.8-27b-orcarouter-gsq-rco-uncensored")
       expect(spare.last_payload["model"]).to eq("qwen3.8-9b-heretic-uncensored-nvfp4")
     end
 
@@ -600,7 +600,7 @@ RSpec.describe "BentoChat", type: :request do
       run_prompt_job!
 
       payload = mock.last_payload
-      expect(payload[:model]).to eq("qwen3.8-27b-uncensored-hauhaucs-aggressive-mtp")
+      expect(payload[:model]).to eq("qwen3.8-27b-orcarouter-gsq-rco-uncensored")
       # CHANGED 2026-09-30. This request still sends the stale client value of
       # 1_600, which is the regression being guarded: the engine reached that
       # ceiling and shipped empty or chopped answers. The server clamps it up to
@@ -647,7 +647,7 @@ RSpec.describe "BentoChat", type: :request do
         expect(user_row.generation_status).to eq("succeeded")
         expect(assistant.content).to eq("Olá, Pedro! 🌗 Estou de vigia.")
         expect(assistant.reasoning_content).to eq("Retomei a âncora; estou em casa.")
-        expect(assistant.model).to eq("qwen3.8-27b-uncensored-hauhaucs-aggressive-mtp")
+        expect(assistant.model).to eq("qwen3.8-27b-orcarouter-gsq-rco-uncensored")
         expect(assistant.user_id).to be_nil
         expect(assistant.original_message_id).to eq(user_row.id)
       end
@@ -862,7 +862,7 @@ RSpec.describe "BentoChat", type: :request do
 
         clear_enqueued_jobs
         post "/v1/chat/completions",
-             params: { model: "qwen3.8-27b-uncensored-hauhaucs-aggressive-mtp", image_id: image_id,
+             params: { model: "qwen3.8-27b-orcarouter-gsq-rco-uncensored", image_id: image_id,
                        messages: [ { role: "user", content: "descreva" } ] },
              as: :json
 
@@ -870,6 +870,28 @@ RSpec.describe "BentoChat", type: :request do
         run_prompt_job!
         expect(primary.last_payload[:model]).to eq(LmStudio::DEFAULT_MODEL)
         expect(text_only.last_payload).to be_nil
+      end
+
+      it "routes image turns through the engine-model env seam, not the constant" do
+        engine = "qwen3.8-27b-orcarouter-gsq-rco-uncensored"
+        previous = ENV["BENTO_ENGINE_MODEL"]
+        ENV["BENTO_ENGINE_MODEL"] = engine
+        mock = LmStudio::MockClient.new
+        LmStudio::Registry.register(:lm_studio, mock)
+        image_id = attach_image
+        login_as owner, scope: :user
+
+        clear_enqueued_jobs
+        post "/v1/chat/completions",
+             params: { model: "bento-mvp", image_id: image_id,
+                       messages: [ { role: "user", content: "o que está na foto?" } ] },
+             as: :json
+
+        expect(response).to have_http_status(:accepted)
+        run_prompt_job!
+        expect(mock.last_payload[:model]).to eq(engine)
+      ensure
+        previous.nil? ? ENV.delete("BENTO_ENGINE_MODEL") : ENV["BENTO_ENGINE_MODEL"] = previous
       end
 
       it "answers 404 for an unknown or non-image image_id, persisting nothing" do
