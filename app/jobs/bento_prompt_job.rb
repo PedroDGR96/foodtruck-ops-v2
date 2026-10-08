@@ -97,6 +97,20 @@ class BentoPromptJob < ApplicationJob
     Current.chat_mode = options["chat_mode"].presence || "smart"
     payload = options.fetch("payload").deep_symbolize_keys
 
+    # F-prime guard: refuse a prompt that alone already exceeds
+    # (card − max_tokens) BEFORE any request goes out — no max_tokens
+    # reduction can save such a turn, and sending it buys only a silent
+    # truncation or a 400. Fails the row fast with the reason instead of
+    # burning Sidekiq retries on a deterministic refusal. Reads budgets,
+    # writes none (see BentoPromptCapacity).
+    capacity = BentoPromptCapacity.check(payload)
+    unless capacity.ok?
+      Rails.logger.warn("bento_prompt_capacity: prompt recusado sem chamada — #{capacity.message}")
+      user_message.update!(generation_status: BentoMessage::GENERATION_FAILED,
+                           generation_error: capacity.message)
+      return
+    end
+
     reply = LmStudio::Registry.adapter_for(:lm_studio).chat(payload)
     # read_only is a property of the SENDER, and the profile's own flag is a
     # second, independent door. Either one closes it: a read-only profile is
