@@ -1,6 +1,6 @@
 source "https://rubygems.org"
 
-gem "rails", "~> 8.1.3", ">= 8.1.3.1"
+gem "rails", "~> 8.1.4"
 gem "pg", "~> 1.1"
 gem "puma", ">= 6.0"
 gem "propshaft"
