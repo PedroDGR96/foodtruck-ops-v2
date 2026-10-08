@@ -1,6 +1,6 @@
 module LmStudio
   DEFAULT_URL = "http://host.docker.internal:8000".freeze
-  DEFAULT_MODEL = "qwen3.8-27b-uncensored-hauhaucs-aggressive-mtp".freeze
+  DEFAULT_MODEL = "qwen3.8-27b-orcarouter-gsq-rco-uncensored".freeze
 
   # Read timeout for one completion. Raised from 900s on 2026-09-30.
   #
