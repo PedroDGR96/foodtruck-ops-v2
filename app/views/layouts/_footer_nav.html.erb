@@ -5,4 +5,5 @@
       <span class="btn btn-ghost"><%= t("roles.#{current_user.role}") %></span>
     </div>
   </nav>
+      <%= link_to t("layouts.nav.menu"), menu_path, class: "btn btn-ghost" %>
 <% end %>

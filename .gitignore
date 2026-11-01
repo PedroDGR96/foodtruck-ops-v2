@@ -50,3 +50,4 @@ t12-mock-adapters
 # into another's -- so they are DATA, not code, and must never enter git
 # history. `git add -A` swept all 504 of them in once; they are ignored now.
 /config/bento/profiles/
+node_modules/

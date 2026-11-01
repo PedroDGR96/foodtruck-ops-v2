@@ -1,4 +1,9 @@
-name: bentolocal-ops
+# Per-worktree isolation: the compose project, the host ports and the test
+# database are all derived from the branch by bin/worktree-env, the single
+# source of truth. The three variables used below are REQUIRED (${VAR:?...}):
+# a bare `docker compose` must fail loudly rather than silently bind the
+# shared host ports or point at the shared test database another worktree is
+# using. That collision is what the guard exists to prevent.
 
 # Process-wide env every Rails service needs, independent of networking.
 x-base-env: &base-env
@@ -21,9 +26,12 @@ x-base-env: &base-env
 # stack runs on the host network (network_mode: host below) and reaches the
 # host daemons (LM Studio :8000, whisper :8091, the :8085 core bridge)
 # through the shared host loopback rather than a bridge route.
+#
+# The db and redis ports are the PER-WORKTREE ones, so two worktrees on the
+# same box never point at the same database.
 x-host-env: &host-env
-  DATABASE_URL: postgresql://app:app@127.0.0.1:5435/bentolocal_ops_clean?sslmode=require
-  REDIS_URL: redis://127.0.0.1:6382/0
+  DATABASE_URL: postgresql://app:app@127.0.0.1:${DB_PORT:?DB_PORT unset - source bin/worktree-env}/foodtruck_ops_development?sslmode=require
+  REDIS_URL: redis://127.0.0.1:${REDIS_PORT:?REDIS_PORT unset - source bin/worktree-env}/0
   LM_STUDIO_URL: http://127.0.0.1:8000
   STT_ENABLED: ${STT_ENABLED:-1}
   STT_URL: http://127.0.0.1:8091
@@ -39,7 +47,7 @@ x-host-env: &host-env
   # bind-mounted repo) so the writer and the reader can never disagree about
   # where Bento's beliefs live. Pointing this at the host build vault (/runtime)
   # silently relocated her beliefs next to .bento-key/.bento-pass and out of
-  # the app's reach — the two sides stopped seeing the same file.
+  # the app's reach -- the two sides stopped seeing the same file.
   # BENTO_RUNTIME_DIR: /path/outside/the/repo   # only if it is a real data dir
 
 x-rails: &rails
@@ -72,7 +80,7 @@ services:
       - |
         mkdir -p /tls && cd /tls
         if [ ! -f server.crt ]; then
-          openssl req -new -x509 -days 3650 -nodes -subj "/CN=bentolocal-ops-db" \
+          openssl req -new -x509 -days 3650 -nodes -subj "/CN=foodtruck-ops-db" \
             -keyout server.key -out server.crt >/dev/null 2>&1
         fi
         chown postgres:postgres /tls/server.key /tls/server.crt
@@ -85,14 +93,14 @@ services:
     environment:
       POSTGRES_USER: app_owner
       POSTGRES_PASSWORD: app_owner
-      POSTGRES_DB: bentolocal_ops_development
+      POSTGRES_DB: foodtruck_ops_development
     ports:
-      - "127.0.0.1:5435:5432"
+      - "127.0.0.1:${DB_PORT:?DB_PORT unset - source bin/worktree-env}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - ./docker/postgres/init-app-role.sql:/docker-entrypoint-initdb.d/01-app-role.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U app_owner -d bentolocal_ops_development"]
+      test: ["CMD-SHELL", "pg_isready -U app_owner -d foodtruck_ops_development"]
       interval: 3s
       timeout: 3s
       retries: 20
@@ -100,7 +108,7 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "127.0.0.1:6382:6379"
+      - "127.0.0.1:${REDIS_PORT:?REDIS_PORT unset - source bin/worktree-env}:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 3s
@@ -139,7 +147,7 @@ services:
     profiles: ["test"]
     environment:
       <<: [*base-env]
-      DATABASE_URL: postgresql://app:app@db:5432/bentolocal_ops_test?sslmode=require
+      DATABASE_URL: postgresql://app:app@db:5432/${TEST_DB:?TEST_DB unset - source bin/worktree-env}?sslmode=require
       REDIS_URL: redis://redis:6379/1
       RAILS_ENV: test
       FILE_WATCHER_POLLING: "true"
