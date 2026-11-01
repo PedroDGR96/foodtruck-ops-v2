@@ -1,146 +1,197 @@
 en:
   app:
-    name: "Bento Local Ops"
-
+    name: Bento Local Ops
   activerecord:
     attributes:
       user:
-        name: "Name"
-        email: "E-mail"
-        role: "Role"
-        password: "Password"
-        password_confirmation: "Password confirmation"
-        active: "Active"
+        name: Name
+        email: E-mail
+        role: Role
+        password: Password
+        password_confirmation: Password confirmation
+        active: Active
       business:
-        name: "Name"
-        timezone: "Timezone"
-        currency: "Currency"
-        active: "Active"
-
+        name: Name
+        timezone: Timezone
+        currency: Currency
+        active: Active
+      customer:
+        name: Name
+        phone: Phone
+        whatsapp: WhatsApp
+        birthday: Birthday
+        notes: Notes
   common:
-    save: "Save"
-    cancel: "Cancel"
-    edit: "Edit"
-    back: "Back"
-    search: "Search"
-    add: "Add"
-    actions: "Actions"
-    inactive: "Inactive"
-    active: "Active"
-    role: "Role"
-    confirm: "Confirm"
-    email: "E-mail"
-    password: "Password"
-    new_password: "New password (optional)"
-    confirm_new_password: "Confirm new password"
-    save_changes: "Save changes"
-    loading: "Loading…"
-    dismiss: "Close"
-    skip_to_content: "Skip to content"
-    included: "Included"
-
+    save: Save
+    cancel: Cancel
+    edit: Edit
+    back: Back
+    search: Search
+    add: Add
+    actions: Actions
+    inactive: Inactive
+    active: Active
+    role: Role
+    confirm: Confirm
+    email: E-mail
+    password: Password
+    new_password: New password (optional)
+    confirm_new_password: Confirm new password
+    save_changes: Save changes
+    loading: Loading…
+    dismiss: Close
+    skip_to_content: Skip to content
+    included: Included
   roles:
-    owner: "owner"
-    cashier: "cashier"
-    kitchen: "kitchen"
-
+    owner: owner
+    cashier: cashier
+    kitchen: kitchen
   layouts:
-    sign_out: "Sign out"
-    toggle_dark: "Toggle theme"
-    primary_nav: "Primary navigation"
+    sign_out: Sign out
+    toggle_dark: Toggle theme
+    primary_nav: Primary navigation
     nav:
-      staff: "Staff"
-      settings: "Settings"
-      integrations: "Integrations"
-
+      staff: Staff
+      settings: Settings
+      integrations: Integrations
   home:
-    title: "Welcome, %{name}"
-    title_short: "Home"
-    signed_in_as: "You are signed in as %{role} of %{business}."
-    placeholder: "The operations dashboard is under construction. Use the menu to manage staff, settings and integrations."
-
+    title: Welcome, %{name}
+    title_short: Home
+    signed_in_as: You are signed in as %{role} of %{business}.
+    placeholder: The operations dashboard is under construction. Use the menu to manage staff, settings and integrations.
   sessions:
-    sign_in: "Sign in"
-    sign_in_title: "Access your business"
-
+    sign_in: Sign in
+    sign_in_title: Access your business
   users:
     index:
-      title: "Staff"
-      add: "Add team member"
+      title: Staff
+      add: Add team member
     new:
-      title: "Add team member"
-      submit: "Add team member"
+      title: Add team member
+      submit: Add team member
     edit:
-      title: "Edit team member"
-      submit: "Save changes"
-    created: "Member %{name} added."
-    updated: "Member %{name} updated."
-
+      title: Edit team member
+      submit: Save changes
+    created: Member %{name} added.
+    updated: Member %{name} updated.
   settings:
     edit:
-      title: "Business settings"
-      submit: "Save settings"
-    updated: "Settings saved."
-
+      title: Business settings
+      submit: Save settings
+    updated: Settings saved.
   integrations:
-    title: "Integrations"
-    subtitle: "Configure external service providers for your operations."
-    enabled: "Enabled"
-    disabled: "Disabled"
-    test_connection: "Test Connection"
-    save: "Save Integrations"
-    updated: "Integrations saved."
+    title: Integrations
+    subtitle: Configure external service providers for your operations.
+    enabled: Enabled
+    disabled: Disabled
+    test_connection: Test Connection
+    save: Save Integrations
+    updated: Integrations saved.
     providers:
-      payment_gateway: "Payments"
-      messaging: "Messaging"
-      maps: "Maps"
-      fiscal: "Fiscal"
-      marketplace: "Marketplace"
+      payment_gateway: Payments
+      messaging: Messaging
+      maps: Maps
+      fiscal: Fiscal
+      marketplace: Marketplace
     descriptions:
-      payment_gateway: "Payment provider for PIX, card and cash."
-      messaging: "WhatsApp, SMS and e-mail to customers."
-      maps: "Geocoding and distance calculation for deliveries."
-      fiscal: "NFC-e (POS) and NF-e (invoices) issuance."
-      marketplace: "iFood, 99Food and Rappi integration."
+      payment_gateway: Payment provider for PIX, card and cash.
+      messaging: WhatsApp, SMS and e-mail to customers.
+      maps: Geocoding and distance calculation for deliveries.
+      fiscal: NFC-e (POS) and NF-e (invoices) issuance.
+      marketplace: iFood, 99Food and Rappi integration.
     fields:
       payment_gateway:
-        public_key: "Public key (Mercado Pago)"
-        access_token: "Access token"
-        webhook_secret: "Webhook secret"
-        sandbox: "Sandbox mode"
+        public_key: Public key (Mercado Pago)
+        access_token: Access token
+        webhook_secret: Webhook secret
+        sandbox: Sandbox mode
       messaging:
-        twilio_account_sid: "Twilio Account SID"
-        twilio_auth_token: "Twilio Auth Token"
-        twilio_phone: "Twilio phone"
-        whatsapp_business_token: "WhatsApp Business Token"
-        whatsapp_phone_id: "WhatsApp Phone ID"
+        twilio_account_sid: Twilio Account SID
+        twilio_auth_token: Twilio Auth Token
+        twilio_phone: Twilio phone
+        whatsapp_business_token: WhatsApp Business Token
+        whatsapp_phone_id: WhatsApp Phone ID
       maps:
-        provider: "Maps provider"
-        api_key: "API key"
-        default_origin: "Base address"
+        provider: Maps provider
+        api_key: API key
+        default_origin: Base address
       fiscal:
-        environment: "Environment"
-        state: "State"
-        cnpj: "CNPJ"
-        certificate_path: "Certificate path"
-        certificate_password: "Certificate password"
+        environment: Environment
+        state: State
+        cnpj: CNPJ
+        certificate_path: Certificate path
+        certificate_password: Certificate password
       marketplace:
-        merchant_id: "Merchant ID"
-        platform: "Platform"
-        api_key: "API key"
-        webhook_token: "Webhook token"
-
+        merchant_id: Merchant ID
+        platform: Platform
+        api_key: API key
+        webhook_token: Webhook token
   errors:
     forbidden:
-      title: "Access denied (403)"
-      message: "You are not allowed to perform this action."
-
+      title: Access denied (403)
+      message: You are not allowed to perform this action.
   time:
     formats:
-      br: "%d/%m/%Y %H:%M"
-      short_br: "%d/%m/%Y"
-
+      br: '%d/%m/%Y %H:%M'
+      short_br: '%d/%m/%Y'
   date:
     formats:
-      br: "%d/%m/%Y %H:%M"
-      short_br: "%d/%m/%Y"
+      br: '%d/%m/%Y %H:%M'
+      short_br: '%d/%m/%Y'
+  hello: Hello world
+  orders:
+    customer: Customer
+  pos:
+    customer_label: Customer
+    customer_attach: Order customer
+    customer_existing: Existing customer
+    customer_select_placeholder: Select a customer…
+    customer_attach_button: Attach
+    customer_or: or create a new one
+    customer_create: Create customer
+    customer_name_placeholder: Customer name
+    customer_profile: Profile
+    customer_remove: Remove
+    customer_attached: Customer %{name} attached to the order.
+    customer_created: Customer %{name} created and attached to the order.
+  customers:
+    index:
+      title: Customers
+      new: New customer
+      name: Name
+      phone: Phone
+      search_placeholder: Search by name or phone…
+      empty_title: No customers
+      empty_message: Add the first customer to serve faster at the register.
+    show:
+      back: Back
+      edit: Edit
+      orders_count: Orders
+      total_spent: Total spent
+      average_spend: Average spend
+      history: Purchase history
+      order: Order
+      no_history: No purchases recorded yet.
+    new:
+      title: New customer
+      submit: Create customer
+    edit:
+      title: Edit customer
+      submit: Save customer
+    form:
+      phone_placeholder: (11) 91234-5678
+    created: Customer %{name} created.
+    updated: Customer %{name} updated.
+    discarded: Customer %{name} archived.
+
+  kitchen:
+    lane_count:
+      one: "%{count} order in queue"
+      other: "%{count} orders in queue"
+    items_count:
+      one: "%{count} item"
+      other: "%{count} items"
+    total: "Total: %{total}"
+    customer: "Customer: %{name}"
+    phone: "Phone: %{phone}"
+    delivery_address: "Address: %{address}"

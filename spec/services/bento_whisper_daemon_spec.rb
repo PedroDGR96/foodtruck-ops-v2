@@ -67,14 +67,16 @@ RSpec.describe "bento-whisper daemon contract" do
       expect(env["STT_URL"]).to eq("http://127.0.0.1:8091")
       expect(env["STT_ENABLED"]).to eq("${STT_ENABLED:-1}")
       expect(env["LM_STUDIO_URL"]).to eq("http://127.0.0.1:8000")
-      expect(env["DATABASE_URL"]).to include("127.0.0.1:5435")
+      # The db port is per-worktree (bin/worktree-env), not a fixed 5435.
+      expect(env["DATABASE_URL"]).to include("127.0.0.1:${DB_PORT")
     end
 
     it "keeps the test service on the bridge with the db-adjacent URLs and base env" do
       test = compose["services"]["test"]
       expect(test["network_mode"]).to be_nil
       env = test["environment"]
-      expect(env["DATABASE_URL"]).to include("@db:5432/bentolocal_ops_test")
+      # The test DB name is per-worktree (bin/worktree-env), not a fixed one.
+      expect(env["DATABASE_URL"]).to include("@db:5432/${TEST_DB")
       expect(env["REDIS_URL"]).to eq("redis://redis:6379/1")
       expect(env["VIPS_BLOCK_UNTRUSTED"]).to eq("1")
     end
