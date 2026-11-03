@@ -1,58 +1,24 @@
-name: bentolocal-ops
-
-# Process-wide env every Rails service needs, independent of networking.
-x-base-env: &base-env
-  RAILS_MAX_THREADS: 5
-  FILE_WATCHER_POLLING: "true"
-  LISTEN_POLLING: "true"
-  LANG: en_US.UTF-8
-  # Defense-in-depth for CVE-2026-66066 class (Active Storage/libvips):
-  # block untrusted libvips operations even if a future regression
-  # reintroduces attacker-controlled variant parameters.
-  VIPS_BLOCK_UNTRUSTED: "1"
-  # Field-level encryption key base. Fixed per-project value so
-  # ActiveRecord::Encryption derives the SAME key across every boot/restart
-  # (the app has no master.key; without this, secret_key_base is auto-generated
-  # and unstable, which makes ciphertext undecryptable on later boots).
-  ACTIVE_RECORD_ENCRYPTION_KEY_BASE: zjg4n6tgWnr9lremF3R+U7oacTFGg3kLIsebyAcvTbKaP0ModYdnGj2jGPQ2FOHx
-
-# Loopback URLs for the dev services. The box's firewall drops
-# container->host traffic (even docker-proxy published ports), so the dev
-# stack runs on the host network (network_mode: host below) and reaches the
-# host daemons (LM Studio :8000, whisper :8091, the :8085 core bridge)
-# through the shared host loopback rather than a bridge route.
-x-host-env: &host-env
-  DATABASE_URL: postgresql://app:app@127.0.0.1:5435/bentolocal_ops_clean?sslmode=require
-  REDIS_URL: redis://127.0.0.1:6382/0
-  LM_STUDIO_URL: http://127.0.0.1:8000
-  STT_ENABLED: ${STT_ENABLED:-1}
-  STT_URL: http://127.0.0.1:8091
-  # Female voices are Kokoro (pf_dora / af_heart); male voices stay on Piper.
-  # Kokoro self-limits its own synthesis time, so a long reply can never outrun
-  # BentoTts::TTS_READ_TIMEOUT and fall back to espeak.
-  TTS_PT_F_URL: http://127.0.0.1:8130/synthesize
-  TTS_EN_F_URL: http://127.0.0.1:8131/synthesize
-  TTS_PT_M_URL: http://127.0.0.1:8125/synthesize
-  TTS_EN_M_URL: http://127.0.0.1:8126/synthesize
-  BENTO_FEMALE_EMAILS: ${BENTO_FEMALE_EMAILS:-}
-  # Notes/memory runtime dir. Left at the code default (config/bento, inside the
-  # bind-mounted repo) so the writer and the reader can never disagree about
-  # where Bento's beliefs live. Pointing this at the host build vault (/runtime)
-  # silently relocated her beliefs next to .bento-key/.bento-pass and out of
-  # the app's reach — the two sides stopped seeing the same file.
-  # BENTO_RUNTIME_DIR: /path/outside/the/repo   # only if it is a real data dir
+name: foodtruck-ops
 
 x-rails: &rails
   build:
     context: .
     target: development
-  extra_hosts:
-    - "host.docker.internal:host-gateway"
+    additional_contexts:
+      integrations-kit: /home/pedrp/integrations-kit
   volumes:
     - .:/rails
-    # Host runtime dir (memory/*.md + identity) for the web<->road bridge.
-    # Override the host path with BENTO_RUNTIME_HOST when cloning elsewhere.
-    - "${BENTO_RUNTIME_HOST:-/run/media/pedrp/240GB/Bento Local Builds/runtime}:/runtime"
+    - /home/pedrp/integrations-kit:/integrations-kit:ro
+  environment:
+    DATABASE_URL: postgresql://app:app@db:5432/foodtruck_ops_development?sslmode=require
+    REDIS_URL: redis://redis:6379/0
+    RAILS_MAX_THREADS: 5
+    FILE_WATCHER_POLLING: "true"
+    LISTEN_POLLING: "true"
+    # Defense-in-depth for CVE-2026-66066 class (Active Storage/libvips):
+    # block untrusted libvips operations even if a future regression
+    # reintroduces attacker-controlled variant parameters.
+    VIPS_BLOCK_UNTRUSTED: "1"
   depends_on:
     db:
       condition: service_healthy
@@ -72,7 +38,7 @@ services:
       - |
         mkdir -p /tls && cd /tls
         if [ ! -f server.crt ]; then
-          openssl req -new -x509 -days 3650 -nodes -subj "/CN=bentolocal-ops-db" \
+          openssl req -new -x509 -days 3650 -nodes -subj "/CN=foodtruck-ops-db" \
             -keyout server.key -out server.crt >/dev/null 2>&1
         fi
         chown postgres:postgres /tls/server.key /tls/server.crt
@@ -85,14 +51,14 @@ services:
     environment:
       POSTGRES_USER: app_owner
       POSTGRES_PASSWORD: app_owner
-      POSTGRES_DB: bentolocal_ops_development
+      POSTGRES_DB: foodtruck_ops_development
     ports:
-      - "127.0.0.1:5435:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - ./docker/postgres/init-app-role.sql:/docker-entrypoint-initdb.d/01-app-role.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U app_owner -d bentolocal_ops_development"]
+      test: ["CMD-SHELL", "pg_isready -U app_owner -d foodtruck_ops_development"]
       interval: 3s
       timeout: 3s
       retries: 20
@@ -100,7 +66,7 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "127.0.0.1:6382:6379"
+      - "127.0.0.1:6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 3s
@@ -110,64 +76,46 @@ services:
   web:
     <<: *rails
     profiles: ["dev"]
-    network_mode: host
-    environment:
-      <<: [*base-env, *host-env]
+    ports:
+      - "3000:3000"
     # Clear a stale pid left by an unclean shutdown so the container reboots cleanly.
-    # Binds 127.0.0.1:4002 directly on the host (host network mode); caddy TLS
-    # front-off terminates LAN traffic.
-    command: sh -c "rm -f tmp/pids/server.pid && exec bin/rails server -b 127.0.0.1 -p 4002"
+    command: sh -c "rm -f tmp/pids/server.pid && exec bin/rails server -b 0.0.0.0"
 
   worker:
     <<: *rails
     profiles: ["dev"]
-    network_mode: host
-    environment:
-      <<: [*base-env, *host-env]
     command: bundle exec sidekiq -C config/sidekiq.yml
 
   tailwind:
     <<: *rails
     profiles: ["dev"]
-    network_mode: host
-    environment:
-      <<: [*base-env, *host-env]
     command: bin/rails tailwindcss:watch[always,poll]
 
   test:
     <<: *rails
     profiles: ["test"]
     environment:
-      <<: [*base-env]
-      DATABASE_URL: postgresql://app:app@db:5432/bentolocal_ops_test?sslmode=require
+      DATABASE_URL: postgresql://app:app@db:5432/foodtruck_ops_test?sslmode=require
       REDIS_URL: redis://redis:6379/1
       RAILS_ENV: test
       FILE_WATCHER_POLLING: "true"
       LISTEN_POLLING: "true"
       VIPS_BLOCK_UNTRUSTED: "1"
-      LANG: en_US.UTF-8
     command: bundle exec rspec
 
   production:
     build:
       context: .
       target: production
+      additional_contexts:
+        integrations-kit: /home/pedrp/integrations-kit
     profiles: ["prod"]
     environment:
-      # Merge base-env, not the *rails anchor. Every other Rails service gets
-      # ACTIVE_RECORD_ENCRYPTION_KEY_BASE from here, and this one did not -- it was
-      # the only Rails service whose environment block had no `<<: [*base-env]`.
-      # The consequence is invisible until it matters: with the key absent,
-      # secret_key_base is auto-generated per boot, so every ActiveRecord::Encryption
-      # ciphertext (integration_settings.credentials) becomes undecryptable after a
-      # restart. It must be the SAME value dev/test use, or rows written by one
-      # environment cannot be read by the other.
-      <<: [*base-env]
       DATABASE_URL: ${DATABASE_URL}
       REDIS_URL: ${REDIS_URL}
       RAILS_MASTER_KEY: ${RAILS_MASTER_KEY}
     ports:
-      - "4002:3000"
+      - "3000:3000"
 
 volumes:
   postgres-data:

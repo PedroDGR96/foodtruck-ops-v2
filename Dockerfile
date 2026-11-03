@@ -12,12 +12,13 @@ RUN apt-get update -qq && apt-get install --no-install-recommends -y \
     rm -rf /var/lib/apt/lists/*
 
 COPY Gemfile Gemfile.lock ./
+# Real sandbox adapters shipped as a path gem from a named build context
+# (compose additional_contexts). Runtime-bound via the /integrations-kit volume.
+COPY --from=integrations-kit / /integrations-kit
 RUN bundle install
 
 FROM base AS development
 COPY . .
-RUN apt-get update -qq && apt-get install --no-install-recommends -y espeak-ng && \
-    rm -rf /var/lib/apt/lists/*
 RUN chmod +x bin/*
 EXPOSE 3000
 CMD ["bin/rails", "server", "-b", "0.0.0.0"]
@@ -26,9 +27,7 @@ FROM base AS production
 ENV RAILS_ENV=production \
     RAILS_SERVE_STATIC_FILES=true
 COPY . .
-RUN apt-get update -qq && apt-get install --no-install-recommends -y espeak-ng && \
-    rm -rf /var/lib/apt/lists/* && \
-    SECRET_KEY_BASE_DUMMY=1 bin/rails assets:precompile && \
+RUN SECRET_KEY_BASE_DUMMY=1 bin/rails assets:precompile && \
     rm -rf tmp/cache
 EXPOSE 3000
 CMD ["bin/rails", "server", "-b", "0.0.0.0"]

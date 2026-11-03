@@ -1,5 +1,0 @@
-Sample file for the proposal-loop specs. The isolation specs build diffs
-against THESE LINES, so keep them stable (append-only if you must change).
-line one
-line two
-line three

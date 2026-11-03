@@ -1,6 +1,6 @@
-# Bento Local Ops
+# FoodTruck Ops
 
-Bento Local Ops is a Rails 8 operating platform for a local business. The
+FoodTruck Ops is a Rails 8 operating platform for a Brazilian food truck. The
 development environment is intentionally Docker-only; Ruby is not required on
 the host.
 
@@ -12,7 +12,7 @@ bin/setup
 
 That builds the application image, starts PostgreSQL, Redis, Puma, Sidekiq, and
 the Tailwind watcher, prepares the database through the migration-owner role,
-and exposes the Rails health endpoint at `http://localhost:4002/up`.
+and exposes the Rails health endpoint at `http://localhost:3000/up`.
 
 Tailwind and Rails source watching use polling so bind mounts work reliably on
 non-Linux host filesystems.
@@ -64,16 +64,16 @@ Manual verification as the `app` role (from the `db` container):
 
 ```sh
 # no GUC  -> hard error (never a silent empty read)
-docker compose exec db psql -U app -d bentolocal_ops_development -c \
+docker compose exec db psql -U app -d foodtruck_ops_development -c \
   "SELECT COUNT(*) FROM users;"
 
 # wrong GUC -> zero rows
-docker compose exec db psql -U app -d bentolocal_ops_development -c \
+docker compose exec db psql -U app -d foodtruck_ops_development -c \
   "SET app.business_id='00000000-0000-0000-0000-000000000000'; SELECT COUNT(*) FROM users;"
 
 # right GUC -> own rows only
-docker compose exec db psql -U app -d bentolocal_ops_development -c \
+docker compose exec db psql -U app -d foodtruck_ops_development -c \
   "SET app.business_id='<business-uuid>'; SELECT COUNT(*) FROM users;"
 ```
 
-`bin/setup` seeds a default business (`Bento Local`) and its single owner user.
+`bin/setup` seeds a default business (`FoodTruck Ops`) and its owner user.

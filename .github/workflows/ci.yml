@@ -14,7 +14,7 @@ jobs:
         env:
           POSTGRES_USER: app_owner
           POSTGRES_PASSWORD: app_owner
-          POSTGRES_DB: bentolocal_ops_development
+          POSTGRES_DB: foodtruck_ops_development
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U app_owner"
@@ -41,13 +41,27 @@ jobs:
         with:
           ruby-version: .ruby-version
           bundler-cache: true
-      - name: Create the non-owner application role
+      - name: Create the operational and application roles
         env:
           PGPASSWORD: app_owner
-        run: psql -h localhost -U app_owner -d bentolocal_ops_development -c "CREATE ROLE app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD 'app';"
+        run: |
+          psql -h localhost -U app_owner -d foodtruck_ops_development <<'SQL'
+            CREATE ROLE dbadmin LOGIN SUPERUSER NOINHERIT PASSWORD 'dbadmin-change-me';
+            CREATE ROLE migrator LOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT CREATEDB CREATEROLE PASSWORD 'migrator';
+            ALTER DATABASE foodtruck_ops_development OWNER TO migrator;
+            CREATE ROLE app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS
+              CONNECTION LIMIT 50 ADMIN migrator PASSWORD 'app';
+            GRANT CONNECT ON DATABASE foodtruck_ops_development TO app;
+            ALTER ROLE app SET statement_timeout TO '30s';
+            ALTER ROLE app SET idle_in_transaction_session_timeout TO '60s';
+            GRANT app TO migrator WITH ADMIN OPTION;
+            REVOKE ALL ON SCHEMA public FROM PUBLIC;
+            GRANT USAGE, CREATE ON SCHEMA public TO migrator;
+            GRANT USAGE ON SCHEMA public TO app;
+          SQL
       - name: Prepare database as migration owner
         env:
-          DATABASE_URL: postgresql://app_owner:app_owner@localhost:5432/bentolocal_ops_test
+          DATABASE_URL: postgresql://migrator:migrator@localhost:5432/foodtruck_ops_test
         run: bin/db-prepare
       - name: Lint
         run: bundle exec rubocop

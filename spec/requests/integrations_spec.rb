@@ -89,6 +89,7 @@ RSpec.describe "Integrations", type: :request do
       post "/integrations/test/payment_gateway", params: { provider: "payment_gateway" }, as: :json
       json = JSON.parse(response.body)
       expect(json["success"]).to eq(true)
+      expect(json["message"]).to include("modo simulado")
     end
 
     it "tests messaging connection without credentials" do
@@ -106,6 +107,9 @@ RSpec.describe "Integrations", type: :request do
       post "/integrations/test/messaging", params: { provider: "messaging" }, as: :json
       json = JSON.parse(response.body)
       expect(json["success"]).to eq(true)
+      expect(json["message"]).to include("modo simulado")
+      expect(json["message"]).not_to include("SID")
+      expect(json["message"]).not_to include("AC123456")
     end
 
     it "tests fiscal connection in homologacao" do
@@ -113,6 +117,7 @@ RSpec.describe "Integrations", type: :request do
       expect(response).to have_http_status(:ok)
       json = JSON.parse(response.body)
       expect(json["success"]).to eq(true)
+      expect(json["message"]).to include("modo simulado")
     end
 
     it "tests fiscal connection in production with cnpj" do
@@ -150,6 +155,7 @@ RSpec.describe "Integrations", type: :request do
       post "/integrations/test/marketplace", params: { provider: "marketplace" }, as: :json
       json = JSON.parse(response.body)
       expect(json["success"]).to eq(true)
+      expect(json["message"]).to include("modo simulado")
     end
 
     it "tests maps connection with api key" do
@@ -162,6 +168,22 @@ RSpec.describe "Integrations", type: :request do
       expect(json["success"]).to eq(true)
     end
 
+    it "routes maps test through the mock adapter in mock mode (no network)" do
+      expect(MockMapsProvider).to receive(:test_connection).and_call_original
+      post "/integrations/test/maps", params: { provider: "maps" }, as: :json
+      json = JSON.parse(response.body)
+      expect(json["success"]).to eq(true)
+      expect(json["message"]).to include("OpenStreetMap")
+      expect(json["message"]).to include("modo simulado")
+    end
+
+    it "does not call the real OSM provider in mock mode" do
+      expect(OsmMapsProvider).not_to receive(:test_connection)
+      expect(OsmMapsProvider).not_to receive(:geocode)
+      post "/integrations/test/maps", params: { provider: "maps" }, as: :json
+      expect(response).to have_http_status(:ok)
+    end
+
     it "returns unsupported for unknown provider" do
       post "/integrations/test/bogus", params: { provider: "bogus" }, as: :json
       expect(response).to have_http_status(:ok)
@@ -170,7 +192,7 @@ RSpec.describe "Integrations", type: :request do
     end
 
     it "handles maps connection errors gracefully" do
-      allow(OsmMapsProvider).to receive(:geocode).and_raise(RuntimeError, "boom")
+      allow(MockMapsProvider).to receive(:geocode).and_raise(RuntimeError, "boom")
       post "/integrations/test/maps", params: { provider: "maps" }, as: :json
       json = JSON.parse(response.body)
       expect(json["success"]).to be false
@@ -200,7 +222,7 @@ RSpec.describe "Integrations", type: :request do
         }
       }
 
-      expect(response).to have_http_status(:unprocessable_entity)
+      expect(response).to have_http_status(:unprocessable_content)
     end
   end
 end

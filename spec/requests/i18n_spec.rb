@@ -43,7 +43,7 @@ RSpec.describe "Internationalization (pt-BR)", type: :request do
 
     it "renders the home page in Portuguese for an owner" do
       login_as owner, scope: :user
-      get "/home"
+      get "/"
 
       expect(response.body).to include("Bem-vindo")
       expect(response.body).to include("Sair")

@@ -1,4 +1,4 @@
-const CACHE_NAME = "bentolocal-v1";
+const CACHE_NAME = "foodtruck-v1";
 const PRECACHE = ["/", "/manifest.json", "/icon.png"];
 
 self.addEventListener("install", (e) => {

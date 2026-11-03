@@ -1,4 +1,4 @@
-# Tenancy and its Sidekiq middlewares are autoloaded from app/../lib and app.
+# Tenancy and its Sidekiq middlewares are autoloaded from app/core/lib.
 Rails.application.config.to_prepare do
   Sidekiq.configure_client do |config|
     config.client_middleware.add Tenancy::SidekiqClientMiddleware

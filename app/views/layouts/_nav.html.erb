@@ -10,52 +10,43 @@
     <div class="flex items-center gap-2">
       <span class="hidden text-sm text-slate-500 sm:inline dark:text-slate-400"><%= Current.business.name %></span>
 
-      <!--
-        Pedro's random-track control. His button, not one of Bento's tools -- she
-        picks her own music, and this is the one he reaches for. It posts to the
-        app, which asks the host daemon; the browser never speaks to the daemon
-        directly, so the consent rules stay in one auditable place.
-        Renders only for a writable session: playing sound is not a read-only act.
-      -->
-      <% unless current_user&.read_only? %>
-        <div class="relative" data-controller="music-random"
-             data-music-random-url-value="<%= v1_chat_music_random_path %>">
-          <button type="button"
-                  data-action="click->music-random#toggle"
-                  data-music-random-target="button"
-                  class="btn btn-ghost px-2 text-lg leading-none"
-                  aria-label="Música aleatória"
-                  title="Toca uma faixa ao acaso. Carrega outra vez para parar.">♫</button>
-          <span data-music-random-target="label"
-                class="hidden max-w-[10rem] truncate text-xs text-emerald-600 sm:inline"></span>
-        </div>
-      <% end %>
-
       <!-- Theme picker -->
       <div class="relative" data-controller="theme-picker" data-action="click@window->theme-picker#close">
         <button type="button"
                 data-action="click->theme-picker#toggle"
                 class="btn btn-ghost px-2"
                 aria-label="Theme">
-          <span data-theme-dot="laranja" class="block h-4 w-4 rounded-full bg-amber-500 ring-offset-1 dark:ring-offset-slate-900"></span>
+          <span data-theme-current-dot class="block h-4 w-4 rounded-full bg-amber-500 ring-2 ring-offset-1 dark:ring-offset-slate-900"></span>
         </button>
         <div data-theme-picker-target="menu"
-             class="hidden absolute right-0 top-full z-50 mt-1 w-40 rounded-lg border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900"
+             class="hidden absolute right-0 top-full z-50 mt-1 w-44 rounded-lg border border-slate-200 bg-white py-1 shadow-lg dark:border-slate-700 dark:bg-slate-900"
              role="menu">
-          <% themes = { "laranja" => "bg-amber-500", "midnight" => "bg-indigo-500", "verde" => "bg-emerald-500", "sunset" => "bg-rose-500" } %>
-          <% theme_labels = { "laranja" => "Laranja", "midnight" => "Midnight", "verde" => "Verde", "sunset" => "Sunset" } %>
-          <% themes.each do |key, color| %>
-            <button type="button"
-                    data-action="dark-mode#setTheme"
-                    data-theme="<%= key %>"
-                    class="flex w-full items-center gap-2 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
-                    role="menuitem">
-              <span class="block h-3 w-3 rounded-full <%= color %>"></span>
-              <%= theme_labels[key] %>
-              <span class="ml-auto text-xs text-slate-400 dark:text-slate-500">
-                <% if key == "laranja" %>●<% end %>
-              </span>
-            </button>
+          <% themes = {
+               "Claras" => {
+                 "laranja" => ["bg-amber-500", "Laranja"],
+                 "oceano" => ["bg-sky-500", "Oceano"],
+                 "verde" => ["bg-emerald-500", "Verde"],
+                 "sunset" => ["bg-rose-500", "Sunset"]
+               },
+               "Escuras" => {
+                 "midnight" => ["bg-indigo-500", "Midnight"],
+                 "roxo" => ["bg-violet-500", "Roxo"],
+                 "floresta" => ["bg-teal-500", "Floresta"],
+                 "brasa" => ["bg-orange-600", "Brasa"]
+               }
+             } %>
+          <% themes.each do |group, entries| %>
+            <div class="px-3 pt-1.5 pb-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-400 dark:text-slate-500"><%= group %></div>
+            <% entries.each do |key, (color, label)| %>
+              <button type="button"
+                      data-action="dark-mode#setTheme"
+                      data-theme="<%= key %>"
+                      class="flex w-full items-center gap-2 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                      role="menuitem">
+                <span class="block h-3 w-3 rounded-full <%= color %>" data-theme-dot="<%= key %>"></span>
+                <%= label %>
+              </button>
+            <% end %>
           <% end %>
         </div>
       </div>

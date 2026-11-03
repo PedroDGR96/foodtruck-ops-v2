@@ -1,146 +1,173 @@
+# Files in the config/locales directory are used for internationalization and
+# are automatically loaded by Rails. If you want to use locales other than
+# English, add the necessary files in this directory.
+#
+# To use the locales, use `I18n.t`:
+#
+#     I18n.t "hello"
+#
+# In views, this is aliased to just `t`:
+#
+#     <%= t("hello") %>
+#
+# To use a different locale, set it with `I18n.locale`:
+#
+#     I18n.locale = :es
+#
+# This would use the information in config/locales/es.yml.
+#
+# To learn more about the API, please read the Rails Internationalization guide
+# at https://guides.rubyonrails.org/i18n.html.
+#
+# Be aware that YAML interprets the following case-insensitive strings as
+# booleans: `true`, `false`, `on`, `off`, `yes`, `no`. Therefore, these strings
+# must be quoted to be interpreted as strings. For example:
+#
+#     en:
+#       "yes": yup
+#       enabled: "ON"
+
 en:
-  app:
-    name: "Bento Local Ops"
+  hello: "Hello world"
 
   activerecord:
     attributes:
-      user:
+      customer:
         name: "Name"
-        email: "E-mail"
-        role: "Role"
-        password: "Password"
-        password_confirmation: "Password confirmation"
-        active: "Active"
-      business:
-        name: "Name"
-        timezone: "Timezone"
-        currency: "Currency"
-        active: "Active"
+        phone: "Phone"
+        whatsapp: "WhatsApp"
+        birthday: "Birthday"
+        notes: "Notes"
 
-  common:
-    save: "Save"
-    cancel: "Cancel"
-    edit: "Edit"
-    back: "Back"
-    search: "Search"
-    add: "Add"
-    actions: "Actions"
-    inactive: "Inactive"
-    active: "Active"
-    role: "Role"
-    confirm: "Confirm"
-    email: "E-mail"
-    password: "Password"
-    new_password: "New password (optional)"
-    confirm_new_password: "Confirm new password"
-    save_changes: "Save changes"
-    loading: "Loading…"
-    dismiss: "Close"
-    skip_to_content: "Skip to content"
-    included: "Included"
+  orders:
+    customer: "Customer"
 
-  roles:
-    owner: "owner"
-    cashier: "cashier"
-    kitchen: "kitchen"
+  pos:
+    customer_label: "Customer"
+    customer_attach: "Order customer"
+    customer_existing: "Existing customer"
+    customer_select_placeholder: "Select a customer…"
+    customer_attach_button: "Attach"
+    customer_or: "or create a new one"
+    customer_create: "Create customer"
+    customer_name_placeholder: "Customer name"
+    customer_profile: "Profile"
+    customer_remove: "Remove"
+    customer_attached: "Customer %{name} attached to the order."
+    customer_created: "Customer %{name} created and attached to the order."
 
-  layouts:
-    sign_out: "Sign out"
-    toggle_dark: "Toggle theme"
-    primary_nav: "Primary navigation"
-    nav:
-      staff: "Staff"
-      settings: "Settings"
-      integrations: "Integrations"
-
-  home:
-    title: "Welcome, %{name}"
-    title_short: "Home"
-    signed_in_as: "You are signed in as %{role} of %{business}."
-    placeholder: "The operations dashboard is under construction. Use the menu to manage staff, settings and integrations."
-
-  sessions:
-    sign_in: "Sign in"
-    sign_in_title: "Access your business"
-
-  users:
+  customers:
     index:
-      title: "Staff"
-      add: "Add team member"
+      title: "Customers"
+      new: "New customer"
+      name: "Name"
+      phone: "Phone"
+      search_placeholder: "Search by name or phone…"
+      empty_title: "No customers"
+      empty_message: "Add the first customer to serve faster at the register."
+    show:
+      back: "Back"
+      edit: "Edit"
+      orders_count: "Orders"
+      total_spent: "Total spent"
+      average_spend: "Average spend"
+      history: "Purchase history"
+      order: "Order"
+      no_history: "No purchases recorded yet."
     new:
-      title: "Add team member"
-      submit: "Add team member"
+      title: "New customer"
+      submit: "Create customer"
     edit:
-      title: "Edit team member"
-      submit: "Save changes"
-    created: "Member %{name} added."
-    updated: "Member %{name} updated."
+      title: "Edit customer"
+      submit: "Save customer"
+    form:
+      phone_placeholder: "(11) 91234-5678"
+    created: "Customer %{name} created."
+    updated: "Customer %{name} updated."
+    discarded: "Customer %{name} archived."
 
-  settings:
-    edit:
-      title: "Business settings"
-      submit: "Save settings"
-    updated: "Settings saved."
+  compliance:
+    title: "LGPD Compliance"
+    consent:
+      title: "Consent Records"
+      active: "Active"
+      withdrawn: "Withdrawn"
+    dsar:
+      title: "Data Subject Requests"
+      new_request: "New Request"
+      new: "New Request"
+      detail: "Request Detail"
+      email: "Subject Email"
+      type: "Type"
+      status: "Status"
+      deadline: "Deadline"
+      days_remaining: "Days remaining"
+      created: "Created at"
+      description: "Description"
+      response_notes: "Response notes"
+      created: "Request created successfully."
+      updated: "Request updated."
+      start_progress: "Start Processing"
+      complete: "Mark as Completed"
+      submit: "Submit Request"
+      overdue: "Overdue"
+      types:
+        access: "Data access"
+        correction: "Data correction"
+        deletion: "Data deletion"
+        portability: "Data portability"
+        revocation: "Consent revocation"
+      statuses:
+        pending: "Pending"
+        in_progress: "In progress"
+        completed: "Completed"
+        rejected: "Rejected"
+    incidents:
+      title: "Privacy Incidents"
+      open: "Open"
+      critical: "Critical"
+      anpd_overdue: "ANPD overdue"
 
-  integrations:
-    title: "Integrations"
-    subtitle: "Configure external service providers for your operations."
-    enabled: "Enabled"
-    disabled: "Disabled"
-    test_connection: "Test Connection"
-    save: "Save Integrations"
-    updated: "Integrations saved."
-    providers:
-      payment_gateway: "Payments"
-      messaging: "Messaging"
-      maps: "Maps"
-      fiscal: "Fiscal"
-      marketplace: "Marketplace"
-    descriptions:
-      payment_gateway: "Payment provider for PIX, card and cash."
-      messaging: "WhatsApp, SMS and e-mail to customers."
-      maps: "Geocoding and distance calculation for deliveries."
-      fiscal: "NFC-e (POS) and NF-e (invoices) issuance."
-      marketplace: "iFood, 99Food and Rappi integration."
-    fields:
-      payment_gateway:
-        public_key: "Public key (Mercado Pago)"
-        access_token: "Access token"
-        webhook_secret: "Webhook secret"
-        sandbox: "Sandbox mode"
-      messaging:
-        twilio_account_sid: "Twilio Account SID"
-        twilio_auth_token: "Twilio Auth Token"
-        twilio_phone: "Twilio phone"
-        whatsapp_business_token: "WhatsApp Business Token"
-        whatsapp_phone_id: "WhatsApp Phone ID"
-      maps:
-        provider: "Maps provider"
-        api_key: "API key"
-        default_origin: "Base address"
-      fiscal:
-        environment: "Environment"
-        state: "State"
-        cnpj: "CNPJ"
-        certificate_path: "Certificate path"
-        certificate_password: "Certificate password"
-      marketplace:
-        merchant_id: "Merchant ID"
-        platform: "Platform"
-        api_key: "API key"
-        webhook_token: "Webhook token"
-
-  errors:
-    forbidden:
-      title: "Access denied (403)"
-      message: "You are not allowed to perform this action."
-
-  time:
-    formats:
-      br: "%d/%m/%Y %H:%M"
-      short_br: "%d/%m/%Y"
-
-  date:
-    formats:
-      br: "%d/%m/%Y %H:%M"
-      short_br: "%d/%m/%Y"
+  privacy:
+    title: "Privacy Policy"
+    last_updated: "Last updated: %{date}"
+    section_1_title: "1. Data Controller"
+    section_1_text: "%{business} is the controller of personal data processed through this platform."
+    section_2_title: "2. Data Collected"
+    section_2_intro: "We collect the following types of personal data:"
+    data_identity: "Identification data (name, email, phone)"
+    data_contact: "Contact data"
+    data_financial: "Financial data (transactions, payments)"
+    data_usage: "Platform usage data"
+    data_device: "Device and navigation data"
+    section_3_title: "3. Legal Bases for Processing"
+    section_3_intro: "Your data is processed based on:"
+    basis_contract: "Contract execution or preliminary procedures related to a contract"
+    basis_legitimate: "Legitimate interest of the controller"
+    basis_consent: "Consent of the data subject"
+    basis_legal: "Compliance with legal or regulatory obligation"
+    section_4_title: "4. Data Subject Rights (Art. 18 LGPD)"
+    section_4_intro: "You have the right to:"
+    right_access: "Confirm the existence of processing and access your data"
+    right_correction: "Correct incomplete, inaccurate or outdated data"
+    right_deletion: "Request deletion of data processed based on consent"
+    right_portability: "Request portability of data to another provider"
+    right_revocation: "Revoke consent at any time"
+    right_info: "Obtain information about the sharing of your data"
+    rights_deadline: "Requests will be fulfilled within %{days} days, as per LGPD."
+    section_5_title: "5. Data Sharing"
+    section_5_text: "Your data may be shared with: payment service providers, hosting, and public authorities when required by law."
+    section_6_title: "6. Data Security"
+    section_6_text: "We adopt technical and administrative measures to protect personal data, including encryption at rest and in transit, access control and audit logs."
+    section_7_title: "7. Data Retention"
+    section_7_text: "Data will be retained for the time necessary to fulfill the purposes for which it was collected:"
+    retention_operational: "Operational data: during contract validity"
+    retention_fiscal: "Fiscal data: 5 years (legal obligation)"
+    retention_analytics: "Analytics data: 12 months"
+    section_8_title: "8. Data Protection Officer (DPO)"
+    section_8_intro: "Our Data Protection Officer can be contacted:"
+    dpo_name: "Name: Data Protection Officer - FoodTruck Ops"
+    dpo_contact: "Email: dpo@foodtruckops.com.br"
+    section_9_title: "9. Exercising Your Rights"
+    section_9_intro: "To exercise any of your rights, submit a request:"
+    data_request_instruction: "Access the Data Subject Requests section in the control panel or contact our DPO."

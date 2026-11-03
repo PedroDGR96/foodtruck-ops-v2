@@ -5,10 +5,6 @@
 
 Rails.application.configure do
   config.active_record.maintain_test_schema = false
-
-  # Background jobs accumulate in memory instead of touching Redis/Sidekiq, so
-  # assertions like assert_enqueued_jobs are deterministic offline.
-  config.active_job.queue_adapter = :test
   # Settings specified here will take precedence over those in config/application.rb.
 
   # While tests run files are not watched, reloading is not necessary.

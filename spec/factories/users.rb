@@ -22,9 +22,5 @@ FactoryBot.define do
     trait :kitchen do
       role { "kitchen" }
     end
-
-    trait :read_only do
-      read_only { true }
-    end
   end
 end

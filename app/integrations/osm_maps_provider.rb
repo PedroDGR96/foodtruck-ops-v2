@@ -4,12 +4,20 @@
 class OsmMapsProvider < MapsProvider
   NOMINATIM_BASE = "https://nominatim.openstreetmap.org"
   OSRM_BASE = "https://router.project-osrm.org"
-  USER_AGENT = "BentoLocalOps/1.0 (integration)"
+  USER_AGENT = "FoodTruckOps/1.0 (integration)"
   RATE_LIMIT = 1.0 # seconds between requests
 
   class RateLimitError < StandardError; end
   class GeocodingError < StandardError; end
   class RoutingError < StandardError; end
+
+  def self.test_connection(settings:)
+    geocode(settings: {}, args: { address: "Porto Alegre, RS" })[:success] ?
+      { success: true, message: "OpenStreetMap conectado" } :
+      { success: false, message: "Falha ao conectar com OpenStreetMap" }
+  rescue => e
+    { success: false, message: "Erro: #{e.message}" }
+  end
 
   def self.geocode(settings:, args:)
     address = args[:address].to_s
@@ -79,7 +87,7 @@ class OsmMapsProvider < MapsProvider
         duration_minutes: (route["duration"] / 60.0).round(1)
       }
     }
-  rescue RoutingError => e
+  rescue GeocodingError, RateLimitError, RoutingError => e
     { success: false, message: "Routing failed: #{e.message}", data: {} }
   end
 

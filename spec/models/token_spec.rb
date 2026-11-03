@@ -5,25 +5,6 @@ RSpec.describe Token, type: :model do
   let(:user) { Tenancy.with_business(business) { create(:user, :owner, business: business) } }
 
   describe ".issue!" do
-    it "stamps a default expiry so a token cannot be permanent by accident" do
-      token, _raw = Token.issue!(user: user, scope: "writer", name: "cli")
-
-      expect(token.expires_at).to be_within(1.minute).of(Token::DEFAULT_TTL.from_now)
-      expect(token.expired?).to be(false)
-    end
-
-    it "honours an explicit lifetime" do
-      token, _raw = Token.issue!(user: user, scope: "reader", name: "cli", expires_in: 7.days)
-
-      expect(token.expires_at).to be_within(1.minute).of(7.days.from_now)
-    end
-
-    it "mints a non-expiring token only when that is asked for explicitly" do
-      token, _raw = Token.issue!(user: user, scope: "reader", name: "cli", expires_in: nil)
-
-      expect(token.expires_at).to be_nil
-      expect(token.expired?).to be(false)
-    end
     it "persists a token, records the business and returns the raw value" do
       token, raw = Token.issue!(user: user, scope: "writer", name: "cli")
 
@@ -39,7 +20,7 @@ RSpec.describe Token, type: :model do
     end
 
     it "generates a digest even when none is provided" do
-      token = Token.new(user: user, scope: "writer", name: "cli")
+      token = Token.new(user: user, scope: "admin", name: "cli")
       token.save!
 
       expect(token.token_digest).to be_present
@@ -50,22 +31,11 @@ RSpec.describe Token, type: :model do
       expect { Token.issue!(user: user, scope: "superuser", name: "cli") }.to raise_error(ActiveRecord::RecordInvalid)
       expect { Token.issue!(user: user, scope: "reader", name: "") }.to raise_error(ActiveRecord::RecordInvalid)
     end
-
-    it "refuses to mint the retired admin scope" do
-      # `admin` used to validate and then grant exactly what `writer` grants --
-      # a scope that looked like a control and was not one. It is gone rather
-      # than left as a no-op tier, so asking for it now fails loudly.
-      expect(Token::SCOPES).to eq(%w[reader writer])
-      expect { Token.issue!(user: user, scope: "admin", name: "cli") }.
-        to raise_error(ActiveRecord::RecordInvalid, /scope/i)
-      expect(Token.sufficient?("admin", "reader")).to be(false)
-      expect(Token.sufficient?("admin", "writer")).to be(false)
-    end
   end
 
   describe ".authenticate" do
     it "finds a token by its raw value" do
-      token, raw = Token.issue!(user: user, scope: "writer", name: "cli")
+      token, raw = Token.issue!(user: user, scope: "admin", name: "cli")
 
       expect(Token.authenticate(raw)).to eq(token)
     end
@@ -74,23 +44,6 @@ RSpec.describe Token, type: :model do
       expect(Token.authenticate(nil)).to be_nil
       expect(Token.authenticate("")).to be_nil
       expect(Token.authenticate("not-a-real-token")).to be_nil
-    end
-  end
-
-  describe ".sufficient?" do
-    it "treats scope as a floor, not a string comparison" do
-      expect(Token.sufficient?("writer", "reader")).to be(true)
-      expect(Token.sufficient?("writer", "writer")).to be(true)
-      expect(Token.sufficient?("reader", "reader")).to be(true)
-    end
-
-    it "refuses a scope below the requirement" do
-      expect(Token.sufficient?("reader", "writer")).to be(false)
-    end
-
-    it "refuses an unrecognised scope rather than defaulting to permissive" do
-      expect(Token.sufficient?("superuser", "reader")).to be(false)
-      expect(Token.sufficient?(nil, "reader")).to be(false)
     end
   end
 

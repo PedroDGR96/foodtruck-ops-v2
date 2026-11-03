@@ -1,13 +1,13 @@
 {
-  "name": "Bento Local Ops",
-  "short_name": "BentoLocal",
-  "description": "Sistema de gerenciamento para operações locais",
+  "name": "FoodTruck Ops",
+  "short_name": "FoodTruck",
+  "description": "Sistema de gerenciamento para food trucks",
   "start_url": "/",
   "display": "standalone",
   "orientation": "any",
   "background_color": "#ffffff",
   "theme_color": "#f97316",
-  "categories": ["business"],
+  "categories": ["business", "food"],
   "icons": [
     {
       "src": "/icon.png",
