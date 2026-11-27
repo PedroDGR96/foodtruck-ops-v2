@@ -105,6 +105,11 @@ class BentoMemoryCompactor
   def archive(period, rows, summary)
     pruned_through = rows.map(&:created_at).max
     body = render_body(rows)
+    # Do not discard source rows when the durable copy is only a prefix. The
+    # summary may be useful for recall, but it cannot replace missing evidence.
+    # A later policy can introduce chunked archives; until then, retain the
+    # originals and let archive_exists? make the partial archive idempotent.
+    complete_archive = !body.end_with?(TRUNCATION_NOTICE)
     ids = rows.map(&:id)
 
     BentoMessage.transaction(requires_new: true) do
@@ -115,8 +120,10 @@ class BentoMemoryCompactor
         body: body,
         pruned_through: pruned_through
       )
-      BentoMessage.where(id: ids).delete_all
-      BentoSyncState.advance(watermark_key, pruned_through.iso8601)
+      if complete_archive
+        BentoMessage.where(id: ids).delete_all
+        BentoSyncState.advance(watermark_key, pruned_through.iso8601)
+      end
     end
     true
   rescue ActiveRecord::RecordNotUnique
@@ -126,9 +133,8 @@ class BentoMemoryCompactor
   # Appended when the rendered source was longer than INPUT_CAP. Without it the
   # archived `body` looks like a complete transcript and is not: a real month of
   # Bento's traffic is ~1.2M characters against a 20_000 cap, so the copy is
-  # ~1.6% of the original. The source rows are deleted in the same transaction,
-  # so the difference between "archived the whole month" and "kept the first
-  # 20k characters" has to be visible on the row itself.
+  # ~1.6% of the original. The source rows are retained whenever this marker is
+  # present; the notice still makes the archive honest if a reader sees it.
   TRUNCATION_NOTICE = "\n\n[TRUNCADO — o texto-fonte excedeu o limite do arquivo; esta é uma cópia parcial]"
 
   def render_body(rows)

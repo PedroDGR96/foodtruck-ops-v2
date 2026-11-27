@@ -176,6 +176,10 @@ class BentoChatController < ApplicationController
       # still knows which block she is reading.
       recall = testing_profile? ? nil : BentoRecall.call
       recall_block = recall.present? ? "#{BentoSystemBlock::RECALL_SEPARATOR}#{recall}" : nil
+      archived_recall = testing_profile? ? nil : BentoLongTermMemory.relevant_summary(text)
+      archived_recall_block = if archived_recall.present?
+                                "#{BentoSystemBlock::ARCHIVED_RECALL_SEPARATOR}#{archived_recall}"
+      end
       # The covert builder takes the SAME digest under the name `recall:`, but
       # renders it as the ARCHIVE. That is deliberate: covert mode is a separate
       # thread and the archive is how the past stays reachable. Dropping the
@@ -202,6 +206,7 @@ class BentoChatController < ApplicationController
       status_line = [ BentoSystemBlock::RUNTIME_SEPARATOR + BentoStatus.line,
                      BentoWorld.clock,
                      recall_block,
+                     archived_recall_block,
                      notice,
                      music_line ].compact.join("\n").presence
 

@@ -1625,6 +1625,10 @@ RSpec.describe "BentoChat", type: :request do
                                content: "resposta de ontem", created_at: 1.hour.ago)
         create(:bento_long_term_memory, business: business, period: Date.new(2025, 12, 31),
                                        summary: "arquivo de longo prazo")
+        3.times do |index|
+          create(:bento_long_term_memory, business: business,
+                 period: Date.new(2026, index + 1, -1), summary: "outro resumo recente #{index}")
+        end
       end
       mock = LmStudio::MockClient.new
       LmStudio::Registry.register(:lm_studio, mock)
@@ -1632,7 +1636,7 @@ RSpec.describe "BentoChat", type: :request do
 
       clear_enqueued_jobs
       post "/v1/chat/completions",
-           params: { model: "bento-mvp", messages: [ { role: "user", content: "oi" } ] },
+           params: { model: "bento-mvp", messages: [ { role: "user", content: "Onde estava o arquivo de longo prazo antigo?" } ] },
            as: :json
 
       expect(response).to have_http_status(:accepted)
@@ -1660,7 +1664,9 @@ RSpec.describe "BentoChat", type: :request do
       expect(system).to include("===== ARQUIVO — sessões anteriores =====")
       expect(system).to include("EU: ontem pedi resumo do deploy")
       expect(contents.last).to include(BentoSystemBlock::RECALL_SEPARATOR.strip)
-      expect(system).to include("===== ARQUIVO DE LONGO PRAZO — memória compreendida =====")
+      expect(contents.last).to include(BentoSystemBlock::ARCHIVED_RECALL_SEPARATOR.strip)
+      expect(contents.last).to include("arquivo de longo prazo")
+      expect(system).to include("===== ARQUIVO DE LONGO PRAZO — resumos automáticos, não transcrições =====")
       expect(system).to include("arquivo de longo prazo")
     end
   end
