@@ -1,6 +1,11 @@
 # Deterministic, stateless mock for MessagingProvider. Messages are never
 # delivered anywhere; every send returns a success Hash and the SMS branch
 # reports a stable cost based on 160-character segment counting.
+#
+# The result shape is the adapter seam's documented vocabulary and nothing
+# else: :success, :message, :cost, and provider detail under :data. A key
+# outside that set is an undocumented shape and fails the conformance
+# harness (spec/support/adapter_conformance.rb).
 class MockMessagingProvider < MessagingProvider
   SMS_SEGMENT_COST = 0.05
   SMS_SEGMENT_SIZE = 160
@@ -28,7 +33,7 @@ class MockMessagingProvider < MessagingProvider
       success: true,
       message: "SMS queued for #{phone}",
       cost: cost,
-      segments: segments
+      data: { segments: segments }
     }
   end
 
@@ -39,7 +44,7 @@ class MockMessagingProvider < MessagingProvider
     {
       success: true,
       message: "Email queued for #{email}",
-      subject: subject
+      data: { subject: subject }
     }
   end
 

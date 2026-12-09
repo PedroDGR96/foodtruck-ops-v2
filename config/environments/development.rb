@@ -16,6 +16,9 @@ Rails.application.configure do
   # Enable server timing.
   config.server_timing = true
 
+  # Allow the local Bento hostname through dev Host Authorization.
+  config.hosts << "bento.lan"
+
   # Enable/disable Action Controller caching. By default Action Controller caching is disabled.
   # Run rails dev:cache to toggle Action Controller caching.
   if Rails.root.join("tmp/caching-dev.txt").exist?

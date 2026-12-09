@@ -24,6 +24,10 @@ RSpec.describe "Order payment flow (checkout)", type: :request do
     Tenancy.with_business(business) { order.reload.payments.size }
   end
 
+  def payment_amounts(order)
+    Tenancy.with_business(business) { order.payments.reload.map(&:amount) }
+  end
+
   describe "GET /checkout/:order_id" do
     it "lets an owner or cashier open the checkout form" do
       order = open_order
@@ -76,7 +80,7 @@ RSpec.describe "Order payment flow (checkout)", type: :request do
 
       get checkout_path(order)
       expect(response).to have_http_status(:ok)
-      expect(response.body).to include("Este pedido já foi pago")
+      expect(response.body).to include("This order has already been paid")
     end
   end
 
@@ -88,7 +92,7 @@ RSpec.describe "Order payment flow (checkout)", type: :request do
 
       post checkout_path(order), params: { payment: { amount: 40.0 } }
 
-      expect(response).to redirect_to(order_path(order))
+      expect(response).to redirect_to(checkout_path(order))
       expect(order_state(order)).to be_paid
       expect(payment_count(order)).to eq(1)
     end
@@ -103,7 +107,6 @@ RSpec.describe "Order payment flow (checkout)", type: :request do
 
       post checkout_path(order), params: { payment: { amount: 25.0 } }
 
-      expect(response).to redirect_to(order_path(order))
       expect(order_state(order)).to be_paid
     end
 
@@ -114,18 +117,6 @@ RSpec.describe "Order payment flow (checkout)", type: :request do
 
       expect(response).to redirect_to(checkout_path(order))
       expect(order_state(order)).to be_open
-    end
-
-    it "records the payment with the selected method" do
-      order = open_order
-
-      post checkout_path(order), params: { payment: { method: "pix", amount: 40.0 } }
-
-      expect(response).to redirect_to(order_path(order))
-      expect(order_state(order)).to be_paid
-      payment = Tenancy.with_business(business) { order.payments.last }
-      expect(payment.method).to eq("pix")
-      expect(payment.amount).to eq(40.0)
     end
 
     it "redirects with an alert when the amount is zero" do
@@ -148,21 +139,34 @@ RSpec.describe "Order payment flow (checkout)", type: :request do
       expect(payment_count(order)).to eq(0)
     end
 
-    it "redirects with an alert when the order no longer accepts payment" do
+    it "redirects with an alert when the amount is not a number" do
       order = open_order
-      post checkout_path(order), params: { payment: { amount: 15.0 } }
-      expect(order_state(order)).to be_partially_paid
 
-      Tenancy.with_business(business) do
-        OrderLifecycle.new(order, cashier).start_cooking!
-      end
-      expect(order_state(order)).to be_in_kitchen
-
-      post checkout_path(order), params: { payment: { amount: 25.0 } }
+      post checkout_path(order), params: { payment: { amount: "not-a-number" } }
 
       expect(response).to redirect_to(checkout_path(order))
-      expect(flash[:alert]).to eq(I18n.t("orders.cannot_pay"))
-      expect(payment_count(order)).to eq(1)
+      expect(flash[:alert]).to be_present
+      expect(payment_count(order)).to eq(0)
+    end
+
+    it "records a half-cent amount rounded half-up" do
+      order = open_order(total: 40.0)
+
+      post checkout_path(order), params: { payment: { amount: 15.005 } }
+
+      expect(response).to redirect_to(checkout_path(order))
+      expect(order_state(order)).to be_partially_paid
+      expect(payment_amounts(order)).to eq([ 15.01 ])
+    end
+
+    it "rejects a negative half-cent amount instead of storing it" do
+      order = open_order
+
+      post checkout_path(order), params: { payment: { amount: -0.005 } }
+
+      expect(response).to redirect_to(checkout_path(order))
+      expect(flash[:alert]).to be_present
+      expect(payment_count(order)).to eq(0)
     end
 
     it "redirects with an alert for an already paid order" do

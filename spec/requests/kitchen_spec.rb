@@ -92,6 +92,54 @@ RSpec.describe "Kitchen display", type: :request do
     end
   end
 
+  describe "ticket details" do
+    before { login_as kitchen, scope: :user }
+
+    it "shows lane counts for queued orders" do
+      paid_order(status: "paid", kitchen_status: "pending")
+
+      get "/kitchen"
+      expect(response.body).to include(I18n.t("kitchen.lane_count", count: 1))
+
+      paid_order(status: "in_kitchen", kitchen_status: "in_progress")
+      get "/kitchen"
+      expect(response.body).to include(I18n.t("kitchen.lane_count", count: 2))
+    end
+
+    it "shows customer, phone, delivery address, item count and total" do
+      customer = Tenancy.with_business(business) do
+        create(:customer, business: business, name: "Cliente da Silva", phone: "11911111111")
+      end
+      order = paid_order(customer: customer)
+
+      Tenancy.with_business(business) do
+        create(:delivery_address,
+               order: order,
+               business: business,
+               street: "Rua A",
+               number: "10",
+               complement: "Loja 2",
+               neighborhood: "Centro",
+               city: "São Paulo",
+               state: "SP")
+        create(:order_item, order: order, quantity: 2)
+      end
+
+      total = Tenancy.with_business(business) { order.reload.total }
+      get "/kitchen"
+
+      expect(response.body).to include(I18n.t("kitchen.customer", name: "Cliente da Silva"))
+      expect(response.body).to include(I18n.t("kitchen.phone", phone: "11911111111"))
+      expect(response.body).to include(
+        I18n.t("kitchen.delivery_address", address: "Rua A, 10 - Loja 2 - Centro - São Paulo/SP")
+      )
+      expect(response.body).to include(I18n.t("kitchen.items_count", count: 2))
+      expect(response.body).to include(
+        I18n.t("kitchen.total", total: ApplicationController.helpers.format_money(total))
+      )
+    end
+  end
+
   describe "completed panel" do
     before { login_as kitchen, scope: :user }
 
@@ -104,6 +152,39 @@ RSpec.describe "Kitchen display", type: :request do
       expect(response.body).to include("completed_order_#{done.id}")
       expect(response.body).to include(I18n.t("kitchen.completed"))
       expect(response.body).to include("Pronto às")
+    end
+
+    it "shows completed ticket customer, address, item count and total" do
+      customer = Tenancy.with_business(business) do
+        create(:customer, business: business, name: "Cliente concluído", phone: "21922222222")
+      end
+      done = paid_order(status: "ready", kitchen_status: "done", customer: customer)
+
+      Tenancy.with_business(business) do
+        create(:delivery_address,
+               order: done,
+               business: business,
+               street: "Rua B",
+               number: "45",
+               neighborhood: "Barra",
+               city: "Rio de Janeiro",
+               state: "RJ")
+        create(:order_item, order: done, quantity: 1)
+        done.update!(finished_at: Time.current)
+      end
+
+      total = Tenancy.with_business(business) { done.reload.total }
+      get "/kitchen"
+
+      expect(response.body).to include(I18n.t("kitchen.customer", name: "Cliente concluído"))
+      expect(response.body).to include(I18n.t("kitchen.phone", phone: "21922222222"))
+      expect(response.body).to include(
+        I18n.t("kitchen.delivery_address", address: "Rua B, 45 - Barra - Rio de Janeiro/RJ")
+      )
+      expect(response.body).to include(I18n.t("kitchen.items_count", count: 1))
+      expect(response.body).to include(
+        I18n.t("kitchen.total", total: ApplicationController.helpers.format_money(total))
+      )
     end
 
     it "flags overdue tickets" do

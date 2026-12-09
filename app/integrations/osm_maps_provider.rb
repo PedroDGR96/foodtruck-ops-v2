@@ -4,7 +4,7 @@
 class OsmMapsProvider < MapsProvider
   NOMINATIM_BASE = "https://nominatim.openstreetmap.org"
   OSRM_BASE = "https://router.project-osrm.org"
-  USER_AGENT = "FoodTruckOps/1.0 (integration)"
+  USER_AGENT = "BentoLocalOps/1.0 (integration)"
   RATE_LIMIT = 1.0 # seconds between requests
 
   class RateLimitError < StandardError; end

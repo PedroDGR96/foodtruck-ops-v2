@@ -4,15 +4,13 @@
 # through here too, so all money entries share one code path.
 class CashRegisterService
   def self.open!(register:, actor: nil)
-    raise ArgumentError, "Register already open" unless register.open?
-    raise ArgumentError, "Business not active" unless register.business.active?
     register.save!
     AuditLog.record!(
       action: "shift_opened",
       resource: "cash_register",
       resource_id: register.id,
       actor: actor,
-      metadata: { opening_amount: register.opening_amount&.to_s || "0" }
+      metadata: { opening_amount: register.opening_amount.to_s }
     )
     register
   end

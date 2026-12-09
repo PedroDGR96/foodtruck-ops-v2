@@ -7,7 +7,6 @@ RSpec.describe "Cashier customer flow", type: :system do
   before do
     driven_by :rack_test
     login_as cashier, scope: :user
-    Tenancy.with_business(business) { create(:cash_register, :open, user: cashier, business: business) }
   end
 
   def with_tenancy(&block)
@@ -41,7 +40,7 @@ RSpec.describe "Cashier customer flow", type: :system do
     expect(page).to have_content("Pedido confirmado")
 
     fill_in "payment_amount", with: "15.00"
-    click_button "Confirmar pagamento"
+    click_button "Pagar"
     expect(page).to have_content("Pagamento recebido")
 
     click_link "João Souza"

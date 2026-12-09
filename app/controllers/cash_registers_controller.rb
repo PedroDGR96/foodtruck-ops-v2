@@ -5,7 +5,7 @@ class CashRegistersController < AuthenticatedController
     authorize CashRegister
     @today = BusinessDay.window(Current.business)
     @current_shift = CashRegister.open.find_by(user: current_user)
-    @registers = Current.business.cash_registers.includes(:user).order(opened_at: :desc).limit(30)
+    @registers = Current.business.cash_registers.order(opened_at: :desc).limit(30)
   end
 
   def show
@@ -55,6 +55,6 @@ class CashRegistersController < AuthenticatedController
   end
 
   def actual_closing_amount_param
-    params.dig(:cash_register, :actual_closing_amount)
+    params.fetch(:cash_register).fetch(:actual_closing_amount)
   end
 end

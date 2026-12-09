@@ -80,4 +80,67 @@ RSpec.describe Payment do
       expect(order.payments.refunded.pluck(:id)).to eq([ refunded.id ])
     end
   end
+
+  describe "money rounding" do
+    let(:order) do
+      within_tenant { create(:order, :open, business: business, total: 30.0, subtotal: 30.0) }
+    end
+
+    it "quantizes a half-cent amount on assignment" do
+      payment = within_tenant { build(:payment, order: order, amount: 10.005) }
+
+      expect(payment.amount).to eq(10.01)
+    end
+
+    it "quantizes the value the balance validation checks, not the raw param" do
+      # The column would store 30.01, so letting the unrounded 30.005 through the
+      # balance check would accept a payment the row does not actually contain.
+      over = within_tenant { build(:payment, order: order, amount: 30.005) }
+
+      expect(over).not_to be_valid
+      expect(over.errors[:amount]).to include("não pode exceder o saldo restante do pedido")
+    end
+
+    it "accepts a half-cent payment that rounds onto the balance" do
+      settled = within_tenant { build(:payment, order: order, amount: 29.995) }
+
+      expect(settled).to be_valid
+
+      expect { within_tenant { settled.save! } }.to change(Payment, :count).by(1)
+      expect(settled.reload.amount).to eq(30.0)
+    end
+
+    it "rounds a negative amount away from zero before rejecting it" do
+      payment = within_tenant { build(:payment, order: order, amount: -10.005) }
+
+      expect(payment).not_to be_valid
+    end
+
+    it "rejects a non-numeric amount instead of raising" do
+      payment = within_tenant { build(:payment, order: order, amount: "not-a-number") }
+
+      expect(payment).not_to be_valid
+      expect(payment.errors[:amount]).to be_present
+    end
+
+    it "keeps the in-memory row sum equal to the SQL sum for half-cent payments" do
+      within_tenant do
+        create(:payment, order: order, amount: 10.005)
+        create(:payment, order: order, amount: 10.005)
+      end
+
+      payments = within_tenant { order.payments.reload.to_a }
+
+      # Summing the Ruby rows must land on the same number the database sums:
+      # 10.01 + 10.01, never 10.005 + 10.005.
+      expect(payments.sum(&:amount)).to eq(20.02)
+      expect(within_tenant { order.payments.sum(:amount) }).to eq(20.02)
+    end
+
+    it "rounds refunded legs with the same policy" do
+      payment = within_tenant { create(:payment, order: order, amount: 5.005, status: "refunded") }
+
+      expect(payment.reload.amount).to eq(5.01)
+    end
+  end
 end

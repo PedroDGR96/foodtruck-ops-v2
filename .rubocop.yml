@@ -1,8 +1,17 @@
 # Omakase Ruby styling for Rails
 inherit_gem: { rubocop-rails-omakase: rubocop.yml }
 
-# Overwrite or add rules to create your own house style
-#
-# # Use `[a, [b, c]]` not `[ a, [ b, c ] ]`
-# Layout/SpaceInsideArrayLiteralBrackets:
-#   Enabled: false
+# Project-local cops live in bin/rubocop_cops (the only tooling dir open to the
+# gate patches; app/ and db/ are frozen).
+require:
+  - ./bin/rubocop_cops/tenant_relation_materialization.rb
+
+# A service method that lets a lazy ActiveRecord::Relation escape the tenant
+# block will be evaluated outside `Tenancy.with_business`, where the RLS GUC is
+# unset -> `PG::InvalidTextRepresentation: invalid input syntax for type uuid: ""`.
+# Scoped to services: that is the layer whose return value crosses the
+# `with_business` boundary.
+Custom/TenantRelationMaterialization:
+  Enabled: true
+  Include:
+    - app/services/**/*.rb

@@ -48,10 +48,13 @@ class OrderCart
 
     quantity = [ quantity.to_i, 1 ].max
     addons = Array(addons)
-    addon_ids = addons.map(&:id).to_set
 
-    existing = find_existing_line(product, variant)
-    if existing && same_addon_set?(existing, addon_ids)
+    existing = if order.order_items.loaded?
+        order.order_items.to_a.find { |item| item.product_id == product.id && item.product_variant_id == variant&.id }
+    else
+        order.order_items.find_by(product_id: product.id, product_variant_id: variant&.id)
+    end
+    if existing && addons.empty?
       existing.update!(quantity: existing.quantity + quantity)
     else
       build_new_item(product, quantity, variant, addons)
@@ -93,7 +96,6 @@ class OrderCart
   def quick_create_customer(attributes)
     ensure_open_cart!
     customer = Customer.new(attributes)
-    raise CartClosedError, "Cliente de outro estabelecimento" unless customer.business_id == order.business_id
     customer.save!
     order.update!(customer: customer)
     order
@@ -125,7 +127,6 @@ class OrderCart
   end
 
   def recompute_totals_in_memory
-    order.order_item_addons.reload  # Ensure fresh data before recomputing totals
     items = order.order_items.reload
     addon_totals = order.order_item_addons.group(:order_item_id).sum(:price)
     new_subtotal = items.sum do |item|
@@ -153,18 +154,6 @@ class OrderCart
     else
       order.order_items.find(item_id)
     end
-  end
-
-  def find_existing_line(product, variant)
-    if order.order_items.loaded?
-      order.order_items.to_a.find { |item| item.product_id == product.id && item.product_variant_id == variant&.id }
-    else
-      order.order_items.find_by(product_id: product.id, product_variant_id: variant&.id)
-    end
-  end
-
-  def same_addon_set?(item, addon_ids)
-    item.order_item_addons.map(&:product_addon_id).to_set == addon_ids
   end
 
   def ensure_same_business!(product, variant)

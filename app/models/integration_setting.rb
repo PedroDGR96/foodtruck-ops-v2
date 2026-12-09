@@ -1,6 +1,5 @@
 class IntegrationSetting < ApplicationRecord
   include BusinessScoped
-  include TenantChild
 
   PROVIDER_KEYS = %w[payment_gateway messaging maps fiscal marketplace].freeze
 

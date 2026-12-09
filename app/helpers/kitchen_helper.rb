@@ -23,4 +23,10 @@ module KitchenHelper
   def format_prep_time(seconds)
     "%d:%02d" % [ seconds / 60, seconds % 60 ]
   end
+
+  def format_delivery_address(address)
+    street_line = [ address.street, address.number ].select(&:present?).join(", ")
+    city_line = [ address.city, address.state ].select(&:present?).join("/")
+    [ street_line, address.complement, address.neighborhood, city_line ].select(&:present?).join(" - ")
+  end
 end

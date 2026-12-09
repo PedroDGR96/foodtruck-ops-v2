@@ -11,10 +11,12 @@ class OrderService
   end
 
   def process_pos_payment(order_details:, payment_method:, amount:, order_id:)
-    settings = { currency: "BRL" }
+    settings = IntegrationSettings.payment_settings
 
     marketplace_result = @marketplace_provider.create_order(
-      settings: { merchant_id: order_details[:merchant_id], platform: order_details[:platform] },
+      settings: IntegrationSettings.marketplace_settings(
+        merchant_id: order_details[:merchant_id], platform: order_details[:platform]
+      ),
       args: {
         merchant_id: order_details[:merchant_id],
         platform: order_details[:platform],
