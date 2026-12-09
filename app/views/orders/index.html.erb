@@ -6,13 +6,6 @@
     <%= link_to t("pos.title"), pos_path, class: "btn btn-primary" %>
   </div>
 
-  <div class="mt-4 flex gap-2 flex-wrap">
-    <%= link_to t("orders.status"), orders_path, class: "btn btn-sm #{params[:status].blank? ? 'btn-primary' : 'btn-secondary'}" %>
-    <% %w[draft open paid in_kitchen ready completed].each do |s| %>
-      <%= link_to t("orders.statuses.#{s}"), orders_path(status: s), class: "btn btn-sm #{params[:status] == s ? 'btn-primary' : 'btn-secondary'}" %>
-    <% end %>
-  </div>
-
   <div id="orders-list" class="mt-6 card overflow-hidden">
     <table class="w-full text-sm">
       <thead>
@@ -20,7 +13,6 @@
           <th class="px-4 py-3 font-medium"><%= t("orders.number") %></th>
           <th class="px-4 py-3 font-medium"><%= t("orders.order_type") %></th>
           <th class="px-4 py-3 font-medium"><%= t("orders.status") %></th>
-          <th class="px-4 py-3 font-medium"><%= t("orders.payment_status") %></th>
           <th class="px-4 py-3 text-right font-medium"><%= t("orders.total") %></th>
           <th class="px-4 py-3 font-medium"><%= t("orders.created_at") %></th>
         </tr>
@@ -36,9 +28,6 @@
               <% else %>
                 <span class="badge <%= order_status_badge_class(order.status) %>"><%= t("orders.statuses.#{order.status}") %></span>
               <% end %>
-            </td>
-            <td class="px-4 py-3">
-              <span class="badge <%= order_status_badge_class(order.payment_status) %>"><%= t("orders.payment_statuses.#{order.payment_status}") %></span>
             </td>
             <td class="px-4 py-3 text-right font-semibold"><%= format_money(order.total) %></td>
             <td class="px-4 py-3 text-slate-500 dark:text-slate-400"><%= format_datetime(order.created_at) %></td>

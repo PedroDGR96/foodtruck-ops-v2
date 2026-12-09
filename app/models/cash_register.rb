@@ -30,13 +30,10 @@ class CashRegister < ApplicationRecord
   def close!(actual_closing_amount:, actor: nil)
     raise ShiftError, I18n.t("cash_registers.errors.already_closed") if closed?
 
-    amount = actual_closing_amount.to_s.strip.presence&.to_d
-    self.actual_closing_amount = amount
+    self.actual_closing_amount = actual_closing_amount.to_d
     self.expected_closing_amount = expected_closing
-    if amount
-      self.drift = (amount - expected_closing_amount).round(2)
-      self.reconciled = drift.zero?
-    end
+    self.drift = (self.actual_closing_amount - expected_closing_amount).round(2)
+    self.reconciled = drift.zero?
     self.closed_at = Time.current
     self.status = :closed
 

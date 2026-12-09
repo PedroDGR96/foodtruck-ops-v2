@@ -1,19 +1,23 @@
-# FoodTruck-specific concerns that delegate to UniversalSaaS
-
 module BusinessScoped
-  def self.included(base)
-    base.include UniversalSaaS::Concerns::TenantScoped
-  end
-end
+  extend ActiveSupport::Concern
 
-module TenantChild
-  def self.included(base)
-    base.include UniversalSaaS::Concerns::TenantChild
-  end
-end
+  included do
+    belongs_to :business
 
-module SoftDelete
-  def self.included(base)
-    base.include UniversalSaaS::Concerns::SoftDelete
+    default_scope { where(business_id: Current.business_id!) }
+    before_validation :assign_current_business, on: :create
+    validate :business_matches_current_business, on: :create
+  end
+
+  private
+
+  def assign_current_business
+    self.business_id ||= Current.business_id!
+  end
+
+  def business_matches_current_business
+    return if business_id == Current.business_id!
+
+    errors.add(:business_id, "must match the current business")
   end
 end

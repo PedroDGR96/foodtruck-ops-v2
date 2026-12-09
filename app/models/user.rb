@@ -7,9 +7,20 @@ class User < ApplicationRecord
 
   enum :role, ROLES.index_with(&:itself)
 
+  def owner?
+    role == "owner"
+  end
+
+  def cashier?
+    role == "cashier"
+  end
+
+  def kitchen?
+    role == "kitchen"
+  end
+
   validates :name, presence: true
   validates :email, presence: true, uniqueness: { case_sensitive: false, unscoped: true }
-  validates :role, inclusion: { in: ROLES }
 
   after_save :record_lock_change
 
@@ -21,9 +32,6 @@ class User < ApplicationRecord
     unscoped { super }
   end
 
-  # API tokens for this user (JSON:API bearer auth)
-  has_many :tokens, -> { where(business_id: business_id) }, dependent: :delete_all
-
   def active_for_authentication?
     super && active?
   end
@@ -33,7 +41,7 @@ class User < ApplicationRecord
   end
 
   def timeout_in
-    self.class.timeout_in || 2.hours
+    2.hours
   end
 
   private

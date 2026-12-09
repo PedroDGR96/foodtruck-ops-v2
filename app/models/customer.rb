@@ -17,16 +17,14 @@ class Customer < ApplicationRecord
 
   def self.normalize_phone(raw)
     digits = raw.to_s.gsub(/[^\d]/, "")
-    digits = digits.sub(/^55/, "") if digits.length > 11
-    digits = digits.sub(/^0/, "") if digits.length > 11
+    digits = digits.delete_prefix("55") if digits.length > 11
+    digits = digits.delete_prefix("0") if digits.length > 11
     digits
   end
 
   def self.search(term)
     return none if term.blank?
 
-    # NOTE: For production use with many customers, add an index on name via migration.
-    # CREATE INDEX idx_customers_name ON customers(name);
     pattern = "%#{term.to_s.strip}%"
     where("name ILIKE :q OR phone ILIKE :q", q: pattern)
   end

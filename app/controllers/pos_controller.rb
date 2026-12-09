@@ -1,13 +1,11 @@
 class PosController < AuthenticatedController
   before_action :set_draft_order, only: %i[show add_item update_item remove_item set_customer clear_customer confirm]
-  before_action :require_open_shift, only: %i[confirm]
 
   def show
     authorize @draft_order, :create?
     @query = params[:query].to_s.strip
     @menu = MenuQuery.call(business: Current.business, query: @query, eager_load: false)
     @open_shift = CashRegister.open.find_by(user: current_user) if current_user.cashier? || current_user.owner?
-    eager_load_cart_items
   end
 
   def add_item
@@ -20,30 +18,18 @@ class PosController < AuthenticatedController
     redirect_to pos_path, notice: t("pos.added", name: product.name)
   rescue OrderCart::CartClosedError => e
     redirect_to pos_path, alert: e.message
-  rescue ActiveRecord::RecordNotFound
-    redirect_to pos_path, alert: t("pos.product_not_found")
-  rescue ActiveRecord::RecordInvalid => e
-    redirect_to pos_path, alert: e.record.errors.full_messages.to_sentence
   end
 
   def update_item
     authorize @draft_order, :update?
     OrderCart.update_quantity(@draft_order, params[:id], params[:quantity])
     redirect_to pos_path
-  rescue OrderCart::CartClosedError => e
-    redirect_to pos_path, alert: e.message
-  rescue ActiveRecord::RecordNotFound
-    redirect_to pos_path, alert: t("pos.item_not_found")
   end
 
   def remove_item
     authorize @draft_order, :update?
     OrderCart.remove_item(@draft_order, params[:id])
     redirect_to pos_path
-  rescue OrderCart::CartClosedError => e
-    redirect_to pos_path, alert: e.message
-  rescue ActiveRecord::RecordNotFound
-    redirect_to pos_path, alert: t("pos.item_not_found")
   end
 
   def set_customer
@@ -60,8 +46,6 @@ class PosController < AuthenticatedController
     redirect_to pos_path, notice: notice
   rescue OrderCart::CartClosedError => e
     redirect_to pos_path, alert: e.message
-  rescue ActiveRecord::RecordNotFound
-    redirect_to pos_path, alert: t("pos.customer_not_found")
   rescue ActiveRecord::RecordInvalid => e
     redirect_to pos_path, alert: e.record.errors.full_messages.to_sentence
   end
@@ -81,7 +65,7 @@ class PosController < AuthenticatedController
 
     OrderLifecycle.new(@draft_order, current_user).confirm!
     @draft_order.create_delivery! if @draft_order.delivery?
-    redirect_to checkout_path(@draft_order), notice: t("orders.confirmed")
+    redirect_to new_order_payment_path(@draft_order), notice: t("orders.confirmed")
   rescue OrderCart::CartClosedError => e
     redirect_to pos_path, alert: e.message
   rescue ActiveRecord::RecordInvalid => e
@@ -92,16 +76,6 @@ class PosController < AuthenticatedController
 
   def set_draft_order
     @draft_order = OrderCart.draft_for(current_user)
-  end
-
-  def require_open_shift
-    return if CashRegister.open.find_by(user: current_user)
-
-    redirect_to pos_path, alert: t("pos.shift_required")
-  end
-
-  def eager_load_cart_items
-    @draft_order = Current.business.orders.includes(order_items: :order_item_addons).find(@draft_order.id)
   end
 
   def customer_params

@@ -7,6 +7,29 @@ psql "$DATABASE_URL" <<'SQL'
 GRANT USAGE ON SCHEMA public TO app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app;
 GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO app;
+-- Audit trail is tamper-evident (OWASP granular permissions): the runtime
+-- role may append and read audit rows but never modify or erase them.
+REVOKE UPDATE, DELETE ON audit_logs FROM app;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO app;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO app;
+
+-- Resource guardrails (requires ADMIN OPTION on app; see init-app-role.sql).
+-- Idempotent convergence for environments bootstrapped before these limits.
+ALTER ROLE app CONNECTION LIMIT 50;
+ALTER ROLE app SET statement_timeout TO '30s';
+ALTER ROLE app SET idle_in_transaction_session_timeout TO '60s';
+
+-- CIS PostgreSQL Benchmark: the PUBLIC role must not hold schema privileges.
+-- migrator keeps CREATE (it runs migrations); app gets read/write via its
+-- explicit table grants, never object-creation rights.
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+GRANT USAGE, CREATE ON SCHEMA public TO migrator;
+GRANT USAGE ON SCHEMA public TO app;
 SQL
+
+# GRANT CONNECT path: the app role must also be able to connect to the
+# prepared database itself. Derived from the URL's target database so it
+# holds for any TEST_DB name (bin/worktree-env derives it per worktree).
+_prepared_db="$(psql "$DATABASE_URL" -Atc "SELECT current_database()")"
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "GRANT CONNECT ON DATABASE \"${_prepared_db}\" TO app;"
+unset _prepared_db

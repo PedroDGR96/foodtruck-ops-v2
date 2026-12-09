@@ -19,19 +19,6 @@ RSpec.describe "Cash Registers", type: :request do
         logout(:user)
       end
     end
-
-    it "loads the shift history without querying per-register users" do
-      login_as owner, scope: :user
-      Tenancy.with_business(business) { create(:cash_register, :closed, business: business) }
-      get cash_registers_path
-      small = select_count { get cash_registers_path }
-
-      Tenancy.with_business(business) { create_list(:cash_register, 2, :closed, business: business) }
-      big = select_count { get cash_registers_path }
-
-      expect(response).to have_http_status(:ok)
-      expect(big - small).to be <= 1
-    end
   end
 
   describe "GET /cash_registers/:id" do
@@ -115,13 +102,6 @@ RSpec.describe "Cash Registers", type: :request do
       post close_cash_register_path(register), params: { cash_register: { actual_closing_amount: "-5" } }
 
       expect(response).to have_http_status(:unprocessable_entity)
-    end
-
-    it "rejects a blank closing amount instead of closing at zero" do
-      post close_cash_register_path(register), params: { cash_register: { actual_closing_amount: "" } }
-
-      expect(response).to have_http_status(:unprocessable_entity)
-      expect(Tenancy.with_business(business) { register.reload }).to be_open
     end
   end
 

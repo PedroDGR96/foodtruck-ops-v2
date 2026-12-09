@@ -25,13 +25,21 @@ bin/setup
 1. `docker compose up -d --build db redis` — starts the Postgres and Redis
    containers (the `db` image also runs `docker/postgres/init-app-role.sql`,
    which creates the non-owner `app` role on first boot).
-2. `docker compose run --rm --no-deps -e DATABASE_URL=postgresql://app_owner:app_owner@db:5432/foodtruck_ops_development web bin/db-prepare`
-   — as the **migration-owner** (`app_owner`) role: migrates the schema
+2. `docker compose run --rm --no-deps -e DATABASE_URL=postgresql://migrator:migrator@db:5432/bentolocal_ops_development web bin/db-prepare`
+   — as the **migration-owner** (`migrator`) role: migrates the schema
    (`rails db:prepare`) and grants schema/table privileges to the `app` role.
 3. `docker compose --profile dev up -d web worker tailwind` — starts the
-   Rails server (port 3000), Sidekiq, and the Tailwind watcher.
+   Rails server (host network, bound to `127.0.0.1:4002`), Sidekiq, and the
+   Tailwind watcher. The dev app services run on the host network because this
+   box's firewall drops container→host traffic; they reach the host daemons
+   (LM Studio `:8000`, whisper `:8091`) via `127.0.0.1`.
+
+> **Dev stack is Linux/host-network only.** The dev containers share the host
+> network namespace, so they can reach host daemons that bind a *local-only*
+> address (e.g. whisper on `127.0.0.1:8091`) as if they were host processes.
+> Production is unaffected (bridge network, `4002:3000`).
 4. A boot check (`rails runner`) and the success message
-   `FoodTruck Ops is running at http://localhost:3000/up`.
+   `Bento Local Ops is running at http://localhost:4002/up`.
 
 The command is idempotent — re-run it any time to bring the stack back up.
 
@@ -40,33 +48,31 @@ The command is idempotent — re-run it any time to bring the stack back up.
 Open a new terminal and hit the health endpoint:
 
 ```bash
-curl -s http://localhost:3000/up
+curl -s http://localhost:4002/up
 ```
 
 A `200` with body `Rails: OK` means the app booted and the database connected.
 `/up` is Rails' built-in health check (`get "up" => "rails/health#show"` in
 `config/routes.rb`); it returns `500` if the app fails to boot.
 
-Then sign in at <http://localhost:3000/users/sign_in> with the seeded
+Then sign in at <http://localhost:4002/users/sign_in> with the seeded
 credentials (see next section).
 
 ## What gets seeded
 
 `bin/db-prepare` also runs `db/seeds.rb`, which creates (idempotently):
 
-- the default business `FoodTruck Ops` (currency `BRL`, timezone
-  `America/Sao_Paulo`)
-- three users, all with password `password123` by default (override with the
+- the default business `Bento Local` (currency `BRL`, timezone
+  `America/Sao_Paulo`, active)
+- a single owner account, password `password123` by default (override with the
   `OWNER_PASSWORD` env var):
 
-| Email                    | Role      |
-|--------------------------|-----------|
-| `owner@foodtruck.local`  | `owner`   |
-| `cashier@foodtruck.local`| `cashier` |
-| `kitchen@foodtruck.local`| `kitchen` |
+| Email                    | Role    |
+|--------------------------|---------|
+| `pedro@bentolocal.local` | `owner` |
 
-Menu items are **not** seeded — create categories/products from the back-office
-(`/categories`, `/products`) after signing in as the owner.
+Additional staff (cashier/kitchen) are added from the back-office (`/users`)
+after signing in as the owner.
 
 ## Manual setup (same steps, no `bin/setup`)
 
@@ -76,7 +82,7 @@ docker compose up -d db redis
 
 # 2. Prepare schema as migration-owner and grant app privileges
 docker compose run --rm --no-deps \
-  -e DATABASE_URL=postgresql://app_owner:app_owner@db:5432/foodtruck_ops_development \
+  -e DATABASE_URL=postgresql://migrator:migrator@db:5432/bentolocal_ops_development \
   web bin/db-prepare
 
 # 3. Start web + worker + tailwind

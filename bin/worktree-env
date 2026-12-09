@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+#
+# bin/worktree-env — single source of truth for per-worktree compose isolation.
+#
+# Sourced by bin/ci and bin/gate; never executed (it prints nothing). Everything
+# is derived from the checked-out ref, so the same worktree always maps to the
+# same compose project, test database and host ports:
+#
+#   COMPOSE_PROJECT_NAME  foodtruck-ops-<slug>-<suffix>
+#   TEST_DB               foodtruck_ops_test_<slug>_<suffix>
+#   DB_PORT               5500 + cksum%1000   (5500-6499)
+#   REDIS_PORT            6500 + cksum%1000   (6500-7499)
+#
+# The port bands are disjoint and 1000 slots wide: with N worktrees
+# the birthday probability of a collision is ~N^2/2000 (~4% at 10),
+# not ~N^2/200 on 100 slots (~37% at 10). Both bands sit below the
+# kernel ephemeral range, so a busy host cannot collide with them.
+#
+# git forbids the same branch being checked out in two worktrees, so the branch
+# name keys one worktree uniquely; a detached HEAD keys off its commit.
+#
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  echo "bin/worktree-env must be sourced, not run" >&2
+  exit 1
+fi
+
+_wt_ref="$(git rev-parse --abbrev-ref HEAD)"
+if [ "$_wt_ref" = "HEAD" ]; then
+  _wt_ref="detached-$(git rev-parse --short HEAD)"
+fi
+
+# The trailing-separator strip has to run AFTER the cut: cutting at 30
+# characters can land on a separator, and a name that ends in a separator
+# is not a legal Docker project name ("...and_-446712" -> "invalid
+# reference format"). The project name is what the image tag is built
+# from, so a single stray separator there broke every compose call.
+_wt_slug="$(printf '%s' "$_wt_ref" | tr '[:upper:]' '[:lower:]' \
+  | sed -E 's/[^a-z0-9]+/_/g; s/^_+//' | cut -c1-30 | sed -E 's/_+$//')"
+[ -n "$_wt_slug" ] || _wt_slug="worktree"
+
+_wt_cksum="$(printf '%s' "$_wt_ref" | cksum | awk '{print $1}')"
+[ -n "$_wt_cksum" ] || {
+  echo "bin/worktree-env: cksum failed for ref '$_wt_ref'; refusing to export empty ports" >&2
+  return 1
+}
+_wt_suffix="$(printf '%06d' "$(( _wt_cksum % 1000000 ))")"
+
+export COMPOSE_PROJECT_NAME="foodtruck-ops-${_wt_slug}-${_wt_suffix}"
+export TEST_DB="foodtruck_ops_test_${_wt_slug}_${_wt_suffix}"
+export DB_PORT="$(( 5500 + _wt_cksum % 1000 ))"
+export REDIS_PORT="$(( 6500 + _wt_cksum % 1000 ))"
+: "${DB_PORT:?DB_PORT derived empty}" "${REDIS_PORT:?REDIS_PORT derived empty}"
+
+unset _wt_ref _wt_slug _wt_cksum _wt_suffix

@@ -31,7 +31,7 @@ class OrderLifecycle
   def cancel!(force: false)
     if force
       cash_refunds = order.cash_payments_refundable
-      transition!("cancelled", %i[paid in_kitchen ready partially_paid cancelled], :cancelled, { override: true })
+      transition!("cancelled", %i[paid in_kitchen ready], :cancelled, { override: true })
       refund_payments!
       record_refund_movements!(cash_refunds)
       broadcast_remove
@@ -51,7 +51,7 @@ class OrderLifecycle
   end
 
   def start_cooking!
-    transition!("cooking_started", %i[paid partially_paid], :in_kitchen, {}, { kitchen_status: :in_progress, started_at: Time.current }, broadcast: false)
+    transition!("cooking_started", %i[paid], :in_kitchen, {}, { kitchen_status: :in_progress, started_at: Time.current }, broadcast: false)
     broadcast_kds_replace
   end
 
@@ -72,29 +72,20 @@ class OrderLifecycle
   def record_payment!(payment)
     raise IllegalTransition.new("payment", order.status) unless order.status.in?(%w[open partially_paid])
 
-    ActiveRecord::Base.transaction do
-      payment.order = order
-      payment.cash_register ||= CashRegister.open.find_by(user: actor) if payment.cash? && actor
-      payment.save!
+    payment.order = order
+    payment.cash_register ||= CashRegister.open.find_by(user: actor) if payment.cash? && actor
+    payment.save!
 
-      # Lock the order to prevent concurrent modifications during payment processing.
-      # Without this, two simultaneous payments could both read a stale `paid` sum and
-      # update based on their own calculations, causing payment_status to diverge from actual paid_amount.
-      order.lock!
-
-      # Move the paid sum computation inside the transaction after saving the payment
-      # so it reflects all concurrent modifications within this transaction.
-      paid = order.payments.successful.sum(:amount)
-      if paid >= order.total
-        order.update_columns(payment_status: :paid)
-        transition!("paid", %i[open partially_paid], :paid, { amount: payment.amount.to_s, method: payment.method })
-        broadcast_kds_append
-      elsif paid.positive?
-        order.update_columns(payment_status: :partially_paid)
-        transition!("partially_paid", %i[open partially_paid], :partially_paid, { amount: payment.amount.to_s, method: payment.method })
-      else
-        order.update_columns(payment_status: :pending)
-      end
+    paid = order.payments.successful.sum(:amount)
+    if paid >= order.total
+      order.update_columns(payment_status: :paid)
+      transition!("paid", %i[open partially_paid], :paid, { amount: payment.amount.to_s, method: payment.method })
+      broadcast_kds_append
+    elsif paid.positive?
+      order.update_columns(payment_status: :partially_paid)
+      transition!("partially_paid", %i[open partially_paid], :partially_paid, { amount: payment.amount.to_s, method: payment.method })
+    else
+      order.update_columns(payment_status: :pending)
     end
   end
 
@@ -127,7 +118,7 @@ class OrderLifecycle
 
   def broadcast_replace
     Turbo::StreamsChannel.broadcast_replace_to(
-      OrderChannel.stream_name(Current.business.id),
+      OrderChannel.stream_name(order.business_id),
       target: ActionView::RecordIdentifier.dom_id(order),
       partial: "orders/ticket",
       locals: { order: order }
@@ -136,14 +127,14 @@ class OrderLifecycle
 
   def broadcast_remove
     Turbo::StreamsChannel.broadcast_remove_to(
-      OrderChannel.stream_name(Current.business.id),
+      OrderChannel.stream_name(order.business_id),
       target: ActionView::RecordIdentifier.dom_id(order)
     )
   end
 
   def broadcast_kds_append
     Turbo::StreamsChannel.broadcast_append_to(
-      KitchenChannel.stream_name(Current.business.id),
+      KitchenChannel.stream_name(order.business_id),
       target: "kitchen-queue-#{order.order_type}",
       partial: "kitchen/ticket",
       locals: { order: order }
@@ -152,7 +143,7 @@ class OrderLifecycle
 
   def broadcast_kds_replace
     Turbo::StreamsChannel.broadcast_replace_to(
-      KitchenChannel.stream_name(Current.business.id),
+      KitchenChannel.stream_name(order.business_id),
       target: ActionView::RecordIdentifier.dom_id(order),
       partial: "kitchen/ticket",
       locals: { order: order }
@@ -161,14 +152,14 @@ class OrderLifecycle
 
   def broadcast_kds_remove
     Turbo::StreamsChannel.broadcast_remove_to(
-      KitchenChannel.stream_name(Current.business.id),
+      KitchenChannel.stream_name(order.business_id),
       target: ActionView::RecordIdentifier.dom_id(order)
     )
   end
 
   def broadcast_kds_completed
     Turbo::StreamsChannel.broadcast_prepend_to(
-      KitchenChannel.stream_name(Current.business.id),
+      KitchenChannel.stream_name(order.business_id),
       target: "kitchen-completed",
       partial: "kitchen/completed_ticket",
       locals: { order: order }

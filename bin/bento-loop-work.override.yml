@@ -1,0 +1,39 @@
+# Loop-work compose override.
+#
+# ISOLATION MODEL. The loop is a separate compose PROJECT (`bentoloop`), so its
+# containers, its network and its volumes are already namespaced away from the
+# live `bentolocal-ops` project. Inside that network the test service talks to
+# `db:5432` by SERVICE NAME -- exactly like the live stack does.
+#
+# Therefore the isolation boundary that matters is the DATABASE NAME, not a host
+# port. An earlier version of this file tried to isolate by republishing
+# 5435->5436, which was wrong twice over: the `test` service is not on the host
+# network, so a 127.0.0.1 URL pointed at the host's own loopback and was refused;
+# and compose MERGES sequences, so a plain `ports:` appended 6383 to the base
+# 6382 and the loop tried to bind the live port. `!override` fixes the merge, but
+# the ports are no longer what protects anything.
+#
+# What is here now:
+#   - the loop's own database name, so `db:migrate` can never touch a live DB;
+#   - a healthcheck naming the loop DB, because the inherited one probes
+#     bentolocal_ops_development and reports "healthy" while the real DB is
+#     unreachable;
+#   - published ports kept ONLY so you can inspect the loop DB from the host with
+#     psql. They are namespaced by project and used by nothing in the test path.
+services:
+  db:
+    environment:
+      POSTGRES_DB: bentolocal_ops_loop_test
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app_owner -d bentolocal_ops_loop_test"]
+    ports: !override
+      - "127.0.0.1:5436:5432"
+
+  redis:
+    ports: !override
+      - "127.0.0.1:6383:6379"
+
+  test:
+    environment:
+      DATABASE_URL: postgresql://app:app@db:5432/bentolocal_ops_loop_test?sslmode=require
+      REDIS_URL: redis://redis:6379/1

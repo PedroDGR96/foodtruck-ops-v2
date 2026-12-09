@@ -1,0 +1,18 @@
+[Unit]
+Description=Sweep for stranded Bento messages every 10 minutes
+
+[Timer]
+# Wall-clock ticks (:00 :10 :20 ...) rather than only-after-last-run. The
+# guarantee this buys is that a message never stays invisible for hours, and
+# that has to hold on a fixed cadence even when a sweep runs long.
+OnCalendar=*:0/10
+
+# If the box was off or asleep across a tick, run once on the next activation
+# instead of waiting for the following slot. Without this, every reboot inside
+# the 10-minute window silently skips a sweep.
+Persistent=true
+
+Unit=bento-message-reap.service
+
+[Install]
+WantedBy=timers.target

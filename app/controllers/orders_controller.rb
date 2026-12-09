@@ -1,11 +1,9 @@
 class OrdersController < AuthenticatedController
-  before_action :set_order, only: %i[show cancel force_cancel refund out_for_delivery delivered]
+  before_action :set_order, only: %i[show cancel force_cancel refund]
 
   def index
     authorize Order
-    @orders = Current.business.orders.recent.includes(:delivery)
-    @orders = @orders.where(status: params[:status]) if params[:status].present?
-    @orders = @orders.limit(50)
+    @orders = Current.business.orders.recent.limit(50)
   end
 
   def show
@@ -35,28 +33,6 @@ class OrdersController < AuthenticatedController
     redirect_to @order, notice: t("orders.refunded")
   rescue OrderLifecycle::IllegalTransition
     redirect_to @order, alert: t("orders.cannot_refund")
-  end
-
-  def out_for_delivery
-    authorize @order, :mark_out_for_delivery?
-    return redirect_to(@order, alert: t("orders.delivery_not_updated")) unless @order.delivery
-    return redirect_to(@order, alert: t("orders.delivery_not_updated")) if @order.cancelled? || @order.refunded?
-
-    @order.delivery.update!(status: :out_for_delivery)
-    redirect_to @order, notice: t("orders.delivery_out_notice")
-  rescue ActiveRecord::RecordInvalid
-    redirect_to @order, alert: t("orders.delivery_not_updated")
-  end
-
-  def delivered
-    authorize @order, :mark_delivered?
-    return redirect_to(@order, alert: t("orders.delivery_not_updated")) unless @order.delivery
-    return redirect_to(@order, alert: t("orders.delivery_not_updated")) if @order.cancelled? || @order.refunded?
-
-    @order.delivery.update!(status: :delivered)
-    redirect_to @order, notice: t("orders.delivery_delivered_notice")
-  rescue ActiveRecord::RecordInvalid
-    redirect_to @order, alert: t("orders.delivery_not_updated")
   end
 
   private
