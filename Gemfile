@@ -18,7 +18,7 @@ gem "image_processing", "~> 1.2"
 gem "tzinfo-data", platforms: %i[windows jruby]
 gem "devise", "~> 4.9"
 gem "pundit", "~> 2.4"
-gem "rails-i18n", "~> 8.0"
+gem "rails-i18n", "~> 8.1"
 
 group :development, :test do
   gem "brakeman", require: false
