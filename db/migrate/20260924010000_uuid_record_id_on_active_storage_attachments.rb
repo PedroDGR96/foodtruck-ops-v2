@@ -1,6 +1,6 @@
 # Frozen string literal: true
 
-# BentoFile uses a UUID primary key, but the stock Active Storage migration
+# Parent records can use a UUID primary key, but the stock Active Storage migration
 # created active_storage_attachments.record_id as bigint. Every attach then cast
 # the parent's UUID to an integer (record_id = 0 for ids not starting with a
 # digit, or the leading digits otherwise), silently orphaning the attachment:

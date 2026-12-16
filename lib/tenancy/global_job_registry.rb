@@ -1,6 +1,6 @@
 module Tenancy
   class GlobalJobRegistry
-    JOB_CLASSES = [ "BentoBlobCleanupJob" ].freeze
+    JOB_CLASSES = [].freeze
 
     def self.include?(job)
       job_class = job["wrapped"] || job["class"]

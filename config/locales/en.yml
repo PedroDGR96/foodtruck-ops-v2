@@ -1,6 +1,6 @@
 en:
   app:
-    name: Bento Local Ops
+    name: FoodTruck Ops
   activerecord:
     attributes:
       user:

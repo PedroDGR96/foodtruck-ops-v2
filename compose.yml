@@ -24,31 +24,13 @@ x-base-env: &base-env
 # Loopback URLs for the dev services. The box's firewall drops
 # container->host traffic (even docker-proxy published ports), so the dev
 # stack runs on the host network (network_mode: host below) and reaches the
-# host daemons (LM Studio :8000, whisper :8091, the :8085 core bridge)
-# through the shared host loopback rather than a bridge route.
+# host daemons through the shared host loopback rather than a bridge route.
 #
 # The db and redis ports are the PER-WORKTREE ones, so two worktrees on the
 # same box never point at the same database.
 x-host-env: &host-env
   DATABASE_URL: postgresql://app:app@127.0.0.1:${DB_PORT:?DB_PORT unset - source bin/worktree-env}/foodtruck_ops_development?sslmode=require
   REDIS_URL: redis://127.0.0.1:${REDIS_PORT:?REDIS_PORT unset - source bin/worktree-env}/0
-  LM_STUDIO_URL: http://127.0.0.1:8000
-  STT_ENABLED: ${STT_ENABLED:-1}
-  STT_URL: http://127.0.0.1:8091
-  # Female voices are Kokoro (pf_dora / af_heart); male voices stay on Piper.
-  # Kokoro self-limits its own synthesis time, so a long reply can never outrun
-  # BentoTts::TTS_READ_TIMEOUT and fall back to espeak.
-  TTS_PT_F_URL: http://127.0.0.1:8130/synthesize
-  TTS_EN_F_URL: http://127.0.0.1:8131/synthesize
-  TTS_PT_M_URL: http://127.0.0.1:8125/synthesize
-  TTS_EN_M_URL: http://127.0.0.1:8126/synthesize
-  BENTO_FEMALE_EMAILS: ${BENTO_FEMALE_EMAILS:-}
-  # Notes/memory runtime dir. Left at the code default (config/bento, inside the
-  # bind-mounted repo) so the writer and the reader can never disagree about
-  # where Bento's beliefs live. Pointing this at the host build vault (/runtime)
-  # silently relocated her beliefs next to .bento-key/.bento-pass and out of
-  # the app's reach -- the two sides stopped seeing the same file.
-  # BENTO_RUNTIME_DIR: /path/outside/the/repo   # only if it is a real data dir
 
 x-rails: &rails
   build:
@@ -58,9 +40,6 @@ x-rails: &rails
     - "host.docker.internal:host-gateway"
   volumes:
     - .:/rails
-    # Host runtime dir (memory/*.md + identity) for the web<->road bridge.
-    # Override the host path with BENTO_RUNTIME_HOST when cloning elsewhere.
-    - "${BENTO_RUNTIME_HOST:-/run/media/pedrp/240GB/Bento Local Builds/runtime}:/runtime"
   depends_on:
     db:
       condition: service_healthy

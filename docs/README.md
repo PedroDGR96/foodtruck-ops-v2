@@ -1,4 +1,4 @@
-# Bento Local Ops — Documentation Index
+# FoodTruck Ops — Documentation Index
 
 Documentation for the Restaurant SaaS platform (Rails 8, Docker-only, pt-BR).
 This set describes the code as merged to `main` (M1: tenancy, auth, menu,

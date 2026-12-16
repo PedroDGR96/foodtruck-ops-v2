@@ -1,6 +1,6 @@
 {
-  "name": "Bento Local Ops",
-  "short_name": "BentoLocal",
+  "name": "FoodTruck Ops",
+  "short_name": "FoodTruck",
   "description": "Sistema de gerenciamento para operações locais",
   "start_url": "/",
   "display": "standalone",

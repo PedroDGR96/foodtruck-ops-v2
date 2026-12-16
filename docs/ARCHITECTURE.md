@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the Bento Local Ops platform as implemented on `main`
+This document describes the FoodTruck Ops platform as implemented on `main`
 (M1: auth, menu, POS/orders/payments, customers, tenancy, audit). It is the
 reference for how the pieces fit together; module-level details live in
 `MODULES/` and the tenancy internals in TENANCY.md.

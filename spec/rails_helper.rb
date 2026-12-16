@@ -57,7 +57,7 @@ RSpec.configure do |config|
   # test-only by construction (`rails_helper` aborts in production) and by guard:
   # it only ever deletes inside tmp/storage, and only ever truncates the three
   # ActiveStorage tables, which are referenced by no foreign key outside the set
-  # (`bento_files` attaches through the polymorphic `active_storage_attachments`).
+  # (attachments point at parent records through the polymorphic `active_storage_attachments`).
   config.after(:suite) do
     storage_root = ActiveStorage::Blob.service.root.to_s
     if File.expand_path(storage_root).start_with?(File.expand_path(Rails.root.join('tmp')).to_s)

@@ -1,6 +1,6 @@
-# Idempotent bootstrap seed: creates the "Bento Local" business and its single
+# Idempotent bootstrap seed: creates the "FoodTruck Ops" business and its single
 # owner account. Safe to run on any environment; re-running upserts in place.
-business = Business.find_or_initialize_by(name: "Bento Local")
+business = Business.find_or_initialize_by(name: "FoodTruck Ops")
 business.assign_attributes(
   currency: "BRL",
   timezone: "America/Sao_Paulo",
@@ -9,9 +9,9 @@ business.assign_attributes(
 business.save!
 
 owner_password = ENV.fetch("OWNER_PASSWORD", "password123")
-owner = User.unscoped.find_or_initialize_by(email: "pedro@bentolocal.local")
+owner = User.unscoped.find_or_initialize_by(email: "owner@foodtruck.local")
 owner.assign_attributes(
-  name: "Bento Local Owner",
+  name: "FoodTruck Owner",
   role: "owner",
   business: business,
   active: true,

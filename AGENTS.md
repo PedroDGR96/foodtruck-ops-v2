@@ -36,33 +36,6 @@ so every worktree gets its own compose project, containers, database and host po
 file *requires* those three variables (`${VAR:?...}`) — there is no manual fallback name; if you
 see "unset - source bin/worktree-env", that is the guard, not a bug.
 
-### ⚠️ The app repo (`~/Bento/app`) is the one with the hazard — not this one
-
-**This repo is safe by construction**, and it is worth saying why, because the
-*other* repo looks identical and is not:
-
-- **this** repo's `compose.yml` has **no hardcoded `name:`**, so a bare
-  `docker compose` uses *this worktree's* project name, and it **requires**
-  `DB_PORT`, `REDIS_PORT` and `TEST_DB` (`:${DB_PORT:?DB_PORT unset - source
-  bin/worktree-env}:5432`). A bare `docker compose` therefore **fails loudly**
-  instead of resolving to anything shared. `bin/worktree-env` derives all
-  three from the branch, so every worktree gets its own project, database
-  and host ports.
-
-- **`~/Bento/app` (the app repo) has neither.** Its `compose.yml:1` hardcodes
-  `name: bentolocal-ops`, and it has **no `bin/worktree-env` and no
-  `bin/gate`**. So a `docker compose` call there that does not carry
-  `COMPOSE_PROJECT_NAME` resolves to the **LIVE** project — and it has
-  already happened: **2026-10-22 03:09:54**, a test run in some worktree
-  replaced the live `db` container. The data survived (the volume is named
-  `bentolocal-ops_postgres-data`) but the app lost its connections for the
-  duration.
-
-**So, when you touch the app repo:** never run a bare `docker compose`
-there. The fix (an isolated project name per worktree, `bin/ci` refusing
-the live name, and the app's `compose.yml` requiring the isolation
-variables like this repo's) is in flight with the change-gate reviewer.
-
 ## Local checks only
 ```bash
 # type/check style (fast, no DB)

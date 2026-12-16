@@ -28,20 +28,9 @@ RSpec.describe Tenancy::SidekiqServerMiddleware do
     expect(job).to include("business_id" => business.id)
   end
 
-  it "does not add tenant context to the allowlisted global job" do
-    business = create(:business)
-    job = { "wrapped" => "BentoBlobCleanupJob" }
-
-    Current.set(business: business) do
-      Tenancy::SidekiqClientMiddleware.new.call(nil, job, "default", nil) { :enqueued }
-    end
-
-    expect(job).not_to have_key("business_id")
-  end
-
   it "adds tenant context to unrelated jobs carrying a global marker" do
     business = create(:business)
-    job = { "wrapped" => "SomeOtherJob", "bento_global" => true }
+    job = { "wrapped" => "SomeOtherJob", "global_marker" => true }
 
     Current.set(business: business) do
       Tenancy::SidekiqClientMiddleware.new.call(nil, job, "default", nil) { :enqueued }
@@ -52,7 +41,7 @@ RSpec.describe Tenancy::SidekiqServerMiddleware do
 
   it "adds tenant context to malformed payloads carrying a global marker" do
     business = create(:business)
-    job = { "bento_global" => true }
+    job = { "global_marker" => true }
 
     Current.set(business: business) do
       Tenancy::SidekiqClientMiddleware.new.call(nil, job, "default", nil) { :enqueued }
@@ -61,20 +50,12 @@ RSpec.describe Tenancy::SidekiqServerMiddleware do
     expect(job).to include("business_id" => business.id)
   end
 
-  it "runs the allowlisted global job without stale tenant wrapping" do
-    result = described_class.new.call(nil, { "wrapped" => "BentoBlobCleanupJob", "business_id" => SecureRandom.uuid }, "default") do
-      Current.business_id
-    end
-
-    expect(result).to be_nil
-  end
-
   it "retains tenant wrapping for unrelated jobs carrying a global marker" do
     business = create(:business)
 
     result = described_class.new.call(
       nil,
-      { "wrapped" => "SomeOtherJob", "bento_global" => true, "business_id" => business.id },
+      { "wrapped" => "SomeOtherJob", "global_marker" => true, "business_id" => business.id },
       "default"
     ) { Current.business_id }
 
@@ -86,7 +67,7 @@ RSpec.describe Tenancy::SidekiqServerMiddleware do
 
     result = described_class.new.call(
       nil,
-      { "bento_global" => true, "business_id" => business.id },
+      { "global_marker" => true, "business_id" => business.id },
       "default"
     ) { Current.business_id }
 

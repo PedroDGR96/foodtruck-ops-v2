@@ -23,8 +23,4 @@ RSpec.describe "sidekiq queue topology" do
   it "keeps concurrency at 2 for a single-slot fleet" do
     expect(config[:concurrency]).to eq(2)
   end
-
-  it "runs the sweep job on the maintenance queue it claims" do
-    expect(BentoStuckMessageSweepJob.new.queue_name).to eq("maintenance")
-  end
 end

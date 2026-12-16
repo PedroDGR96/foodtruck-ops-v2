@@ -10,26 +10,6 @@
     <div class="flex items-center gap-2">
       <span class="hidden text-sm text-slate-500 sm:inline dark:text-slate-400"><%= Current.business.name %></span>
 
-      <!--
-        Pedro's random-track control. His button, not one of Bento's tools -- she
-        picks her own music, and this is the one he reaches for. It posts to the
-        app, which asks the host daemon; the browser never speaks to the daemon
-        directly, so the consent rules stay in one auditable place.
-        Renders only for a writable session: playing sound is not a read-only act.
-      -->
-      <% unless current_user&.read_only? %>
-        <div class="relative" data-controller="music-random"
-             data-music-random-url-value="<%= v1_chat_music_random_path %>">
-          <button type="button"
-                  data-action="click->music-random#toggle"
-                  data-music-random-target="button"
-                  class="btn btn-ghost px-2 text-lg leading-none"
-                  aria-label="Música aleatória"
-                  title="Toca uma faixa ao acaso. Carrega outra vez para parar.">♫</button>
-          <span data-music-random-target="label"
-                class="hidden max-w-[10rem] truncate text-xs text-emerald-600 sm:inline"></span>
-        </div>
-      <% end %>
 
       <!-- Theme picker -->
       <div class="relative" data-controller="theme-picker" data-action="click@window->theme-picker#close">
